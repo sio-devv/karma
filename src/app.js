@@ -1240,7 +1240,7 @@
     }
     if (navigator.share) {
       try {
-        navigator.share({ title: 'Karma', text: 'Spiel mit mir Karma – Raum ' + cur.code, url: url }).catch(function (e) {
+        navigator.share({ title: 'Foolhalla', text: 'Spiel mit mir Foolhalla – Raum ' + cur.code, url: url }).catch(function (e) {
           if (!e || e.name !== 'AbortError') copy();
         });
         return;

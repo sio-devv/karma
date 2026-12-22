@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Karma">
+<meta name="apple-mobile-web-app-title" content="Foolhalla">
 <meta name="theme-color" content="#1d2226">
 <!-- Die Seite ist bereits dunkel: Dunkelmodus-Erweiterungen (Dark Reader, Noir …) und erzwungenes Abdunkeln des Browsers sollen sie nicht umfärben -->
 <meta name="color-scheme" content="dark">
@@ -15,8 +15,8 @@
 <script>(function () { try { var d = (localStorage.getItem('karma.design') || '').split('|'), r = document.documentElement, c = { stahl: '#1d2226', hof: '#5a4630', nacht: '#070a12', boss: '#2a110d', ruhig: '#E9E4D8', dunkel: '#0E0F12', teehaus: '#3A1414', datscha: '#5B3A22', suzani: '#2A2846', drachen: '#1A3440' }; if (c[d[0]]) { new Image().src = 'img/t-' + d[0] + '.jpg'; r.setAttribute('data-table', d[0]); if (!/^(stahl|hof|nacht|boss)$/.test(d[0])) r.classList.remove('prison'); document.querySelector('meta[name="theme-color"]').setAttribute('content', c[d[0]]); } if (/^(stift|schwarz|tattoo|hood|klassik|onyx|miniatur|lubok|lapis|kaschi)$/.test(d[1])) r.setAttribute('data-cards', d[1]); } catch (e) {} })();</script>
 <meta name="format-detection" content="telephone=no">
 <meta name="robots" content="noindex, nofollow">
-<title>Karma</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d2226'/%3E%3Ctext x='32' y='45' font-size='38' text-anchor='middle' fill='%23ff7a1a' font-family='sans-serif' font-weight='700'%3EK%3C/text%3E%3C/svg%3E">
+<title>Foolhalla</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d2226'/%3E%3Ctext x='32' y='45' font-size='38' text-anchor='middle' fill='%23ff7a1a' font-family='sans-serif' font-weight='700'%3EF%3C/text%3E%3C/svg%3E">
 <style>
 /* Karma – Oberfläche. Nur System-Schriften, keine externen Dateien. */
 :root {
@@ -3213,7 +3213,7 @@ html[data-table="stahl"] .menu-btns .btn { font-size: 14px; letter-spacing: .04e
   background: radial-gradient(closest-side, rgba(var(--ds-acc-rgb), .42) 0%, rgba(var(--ds-acc-rgb), .14) 45%, rgba(var(--ds-acc-rgb), 0) 100%);
 }
 #k .logo {
-  margin: 0; font-size: clamp(64px, 21vw, 96px); font-weight: 800; line-height: .9; letter-spacing: -.045em;
+  margin: 0; font-size: clamp(50px, 16.2vw, 88px); font-weight: 800; line-height: .9; letter-spacing: -.045em;
   color: var(--ds-ink); font-variation-settings: "opsz" 96; white-space: nowrap;
 }
 #k .start-hero .tagline { display: block; margin: 14px 0 0; font-size: 17px; line-height: 1.3; font-weight: 500; color: var(--ds-ink-2); }
@@ -3240,10 +3240,10 @@ html[data-table="stahl"] .menu-btns .btn { font-size: 14px; letter-spacing: .04e
 
 /* Große Bildschirme (Mac, iPad quer): links Name und Knöpfe, rechts das Blatt als große Bühne */
 @media (min-width: 900px) and (min-height: 521px) {
-  #k .start-inner { max-width: 1180px; padding: 80px 56px calc(28px + var(--sab)); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); column-gap: 40px; align-content: center; justify-items: start; row-gap: 0; }
+  #k .start-inner { max-width: 1180px; padding: 80px 56px calc(28px + var(--sab)); display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 40px; align-content: center; justify-items: start; row-gap: 0; }
   #k .start-hero { display: contents; }
-  #k .start-hero .logo-fan { grid-column: 2; grid-row: 1 / span 5; align-self: center; justify-self: center; --fw: clamp(120px, min(13.5vw, calc(var(--vh) * 22)), 190px); margin: 0; }
-  #k .logo { grid-column: 1; font-size: clamp(96px, 10.5vw, 168px); text-align: left; margin-left: -.05em; white-space: nowrap; }
+  #k .start-hero .logo-fan { grid-column: 2; grid-row: 1 / span 5; align-self: center; justify-self: center; --fw: clamp(112px, min(13.3vw, calc(var(--vh) * 22)), 160px); margin: 0; }
+  #k .logo { grid-column: 1; font-size: clamp(76px, calc(10.6vw - 16px), 109px); text-align: left; margin-left: -.05em; white-space: nowrap; }
   #k .start-hero .tagline { grid-column: 1; margin-top: 22px; font-size: 24px; text-align: left; }
   #k .start-games { grid-column: 1; justify-content: flex-start; margin-top: 22px; }
   #k .start-games span { height: 36px; font-size: 15px; padding: 0 16px 0 13px; }
@@ -3257,7 +3257,9 @@ html[data-table="stahl"] .menu-btns .btn { font-size: 14px; letter-spacing: .04e
   #k .start-btns { gap: 10px; }
   #k :is(#start, .sheet-wrap) .btn.big { min-height: 52px; font-size: 17px; }
   #k .start-hero .logo-fan { --fw: clamp(48px, calc(var(--vh) * 15), 70px); }
-  #k .logo { font-size: clamp(44px, 9vw, 64px); }
+  #k .start-act { flex-basis: clamp(280px, 42vw, 360px); min-width: 0; }
+  #k #start .start-btns > #btnCode, #k #start .start-btns > #btnLobbies { font-size: clamp(13px, 2.3vw, 17px); }
+  #k .logo { font-size: clamp(32px, calc(10.8vw - 23px), 64px); }
   #k .start-hero .tagline { margin-top: 8px; font-size: 14px; }
   #k .start-games { display: none; }
   #k .name-chip { top: 8px; left: calc(16px + var(--sal)); min-height: 36px; }
@@ -4759,7 +4761,7 @@ html[data-table="ruhig"] .menu-fold { background: rgba(110, 90, 50, .07); }
     <div class="start-inner">
       <div class="start-hero">
         <div class="logo-fan" id="logoFan" aria-hidden="true"></div>
-        <h1 class="logo">KARMA</h1>
+        <h1 class="logo">FOOLHALLA</h1>
         <p class="tagline">Kartenspiele für eure Runde</p>
         <p class="origin">Erfunden hinter Gittern. Gespielt mit dem, was da war.</p>
         <div class="start-games" aria-hidden="true"><span class="g-k">Karma</span><span class="g-d">Durak</span><span class="g-n">Naurang</span></div>
@@ -4781,7 +4783,7 @@ html[data-table="ruhig"] .menu-fold { background: rgba(110, 90, 50, .07); }
         <button class="icon-btn round" data-act="rules" aria-label="Regeln"><svg viewBox="0 0 24 24"><use href="#i-help"/></svg></button>
         <button class="icon-btn round" data-act="settings" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><use href="#i-gear"/></svg></button>
       </div>
-      <div class="build">Version 2026-12-11 12:37</div>
+      <div class="build">Version 2026-12-22 18:02</div>
       </div>
     </div>
   </section>
@@ -17765,7 +17767,7 @@ var KarmaEmo = function (K) {
     }
     if (navigator.share) {
       try {
-        navigator.share({ title: 'Karma', text: 'Spiel mit mir Karma – Raum ' + cur.code, url: url }).catch(function (e) {
+        navigator.share({ title: 'Foolhalla', text: 'Spiel mit mir Foolhalla – Raum ' + cur.code, url: url }).catch(function (e) {
           if (!e || e.name !== 'AbortError') copy();
         });
         return;

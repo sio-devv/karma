@@ -12,206 +12,153 @@
  * Bilder gelesen: nur einmal je Landung bzw. höchstens alle 400 ms für die Stapel. Bei FX.power() === 0 passiert nichts. */
 (function () {
   'use strict';
-  var doc = document, win = window, FXK = win.FX;
-  if (!FXK || !doc.body || !win.MutationObserver) return;
-  var HANDS = ['hand', 'dkHand', 'nrHand'], STOCKS = [['stock', 'stockCards'], ['dkStock', 'dkStack'], ['nrStock', 'nrStack']];
-  function now() { return win.performance.now(); }
-  function live() { return FXK.power() > 0; }
+  var win = window, doc = document, FX = win.FX, K = win.FXKit, P = K.P, now = K.now, $ = K.$, all = K.all, rect = K.rect, mid = FX.mid;
+  var HANDS = [$('hand'), $('dkHand'), $('nrHand')], STOCKS = [['stock', 'stockCards'], ['dkStock', 'dkStack'], ['nrStock', 'nrStack']];
 
-  /* Eine Klassen-Animation (neu) starten, ohne Layout zu erzwingen: Läuft sie schon, wechselt die Klasse fxm-alt auf
-   * die gleichlautende zweite Keyframe-Regel – der Browser beginnt dann von vorn. */
+  /* Eine Klassen-Animation (neu) starten, ohne Layout zu erzwingen */
   function pulse(n, cls, ms) {
-    if (!n || !n.classList) return;
     var T = n._fxmT || (n._fxmT = {});
-    if (T[cls]) { clearTimeout(T[cls]); n.classList.toggle('fxm-alt'); }
-    else n.classList.add(cls);
+    if (T[cls]) {   /* läuft noch: von vorn */
+      clearTimeout(T[cls]);
+      n.getAnimations().forEach(function (a) { if (a.animationName === cls) { a.cancel(); a.play(); } });
+    } else n.classList.add(cls);
     T[cls] = setTimeout(function () { T[cls] = 0; n.classList.remove(cls); }, ms);
   }
-  function cardOf(hc) { return hc._card || hc.querySelector('.card'); }
-  function idx(hc, fallback) { return hc._i == null ? fallback : hc._i; }
 
   /* ---------- 1 + 2: Landung ---------- */
-  var landed = [], flushT = 0;
-  FXK.on('land', function (d) {
-    if (!live() || !d.to || !d.node) return;
-    var to = d.to;
-    landed.push({ node: d.node, cx: to.x + to.w / 2, cy: to.y + to.h / 2, w: to.w, h: to.h, land: d.opt && d.opt.land != null ? d.opt.land : 1, used: false });
+  var landed = [];
+  FX.on('land', function (d) {
+    if (!P()) return;
     /* Erst kommen (als Mikrotask) die aufgedeckten Handkarten dran, danach der Rest: Karten auf dem Tisch */
-    if (!flushT) flushT = setTimeout(flush, 0);
+    if (!landed.length) setTimeout(flush, 0);
+    landed.push({ node: d.node, c: mid(d.to), w: d.to.w, h: d.to.h, land: d.opt.land != null ? d.opt.land : 1, used: false });
   });
   function flush() {
-    flushT = 0;
-    var l = landed, i, n, hits = [];
+    var l = landed;
     landed = [];
-    if (!live()) return;
-    try {
-      for (i = 0; i < l.length && hits.length < 3; i++) {
-        if (l[i].used || !(l[i].land > 0)) continue;
-        var el = doc.elementFromPoint(l[i].cx, l[i].cy), c = el && el.closest ? el.closest('.card') : null;
-        if (c && !c.closest('.hand')) hits.push(c);
-      }
-      for (i = 0; i < hits.length; i++) {
-        var kids = hits[i].parentNode ? hits[i].parentNode.children : [], k = 0;
-        for (n = kids.length - 1; n >= 0 && k < 5; n--) {
-          var s = kids[n];
-          if (s === hits[i] || !s.classList.contains('card') || s.classList.contains('inflight') || s.classList.contains('jhide')) continue;
-          s.style.setProperty('--fxm-a', (k % 2 ? -1 : 1) * (1 - k * .15));
-          pulse(s, 'fxm-jolt', 420);
-          k++;
-        }
-      }
-    } catch (e) { console.error(e); }
+    if (!P()) return;
+    l.map(function (d) {
+      var el = !d.used && d.land > 0 && doc.elementFromPoint(d.c.x, d.c.y);
+      return el && el.closest('.card');
+    }).filter(function (c) { return c && !c.closest('.hand'); }).slice(0, 3).forEach(function (hit) {
+      var near = all(hit.parentNode, ':scope > .card:not(.inflight):not(.jhide)').filter(function (n) { return n !== hit; });
+      near.reverse().slice(0, 5).forEach(function (n, k) {
+        n.style.setProperty('--fxm-a', (k % 2 ? -1 : 1) * (1 - k * .15));
+        pulse(n, 'fxm-jolt', 420);
+      });
+    });
   }
-  /* Eine Handkarte wurde sichtbar (Klasse incoming fiel weg) – gehört dazu ein Klon, der gerade eben gelandet ist? */
+  /* Handkarten wurden sichtbar (Klasse incoming fiel weg) – gehört dazu ein Klon, der gerade eben gelandet ist? */
   function reveal(list) {
-    if (!landed.length || !live()) return;
-    var i, j, rs = [];
-    for (i = 0; i < list.length; i++) rs.push(list[i].isConnected ? list[i].getBoundingClientRect() : null);
-    for (i = 0; i < list.length; i++) {
-      var hc = list[i], r = rs[i], best = null, bd = 1e9;
-      if (!r || !r.width) continue;
-      var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      for (j = 0; j < landed.length; j++) {
-        var L = landed[j], dd = Math.abs(L.cx - cx) + Math.abs(L.cy - cy);
-        if (!L.used && Math.abs(L.cx - cx) < L.w * .8 && Math.abs(L.cy - cy) < L.h * .8 && dd < bd) { best = L; bd = dd; }
-      }
-      if (!best) continue;
+    if (!landed.length || !P()) return;
+    list.map(rect).forEach(function (r, i) {
+      if (!r) return;
+      var c = mid(r), best = null, bd = 1e9;
+      landed.forEach(function (L) {
+        var dx = Math.abs(L.c.x - c.x), dy = Math.abs(L.c.y - c.y);
+        if (!L.used && dx < L.w * .8 && dy < L.h * .8 && dx + dy < bd) { best = L; bd = dx + dy; }
+      });
+      if (!best) return;
       best.used = true;
       /* Übergabe: Der Klon hat seine Arbeit getan (Juice räumt ihn weg, sobald er ruht) – ab jetzt federt die echte Karte */
       best.node.style.visibility = 'hidden';
-      snapIn(hc, best.land);
-    }
+      snapIn(list[i], best.land);
+    });
   }
   function snapIn(hc, land) {
-    var hand = hc.parentNode, card = cardOf(hc);
-    if (!hand || !card) return;
-    var kids = hand.children, n = kids.length, me = idx(hc, 0), i;
+    var kids = Array.from(hc.parentNode.children), n = kids.length, me = hc._i, card = hc._card;
     /* aus dem geschlossenen Fächer aufdrehen: außen stärker, in der Mitte gerade */
     var t = n > 1 ? me / (n - 1) - .5 : 0;
     card.style.setProperty('--fxm-r', (Math.round(-t * 26 * 10) / 10 || (Math.random() < .5 ? -4 : 4)) + 'deg');
     pulse(card, 'fxm-pop', 560);
-    if (FXK.lite()) return;
-    var reach = FXK.power() > 1 ? 3 : 2;
-    for (i = 0; i < n; i++) {
-      var o = kids[i], di = idx(o, i) - me, ad = Math.abs(di);
-      if (!di || ad > reach || o.classList.contains('incoming')) continue;
-      var oc = cardOf(o);
-      if (!oc || oc.classList.contains('lifted')) continue;
+    if (FX.lite()) return;
+    var reach = P() > 1 ? 3 : 2;
+    kids.forEach(function (o) {
+      var di = o._i - me, ad = Math.abs(di), oc = o._card;
+      if (!di || ad > reach || o.classList.contains('incoming') || oc.classList.contains('lifted')) return;
       oc.style.setProperty('--fxm-a', String((di < 0 ? -1 : 1) * (1 - (ad - 1) * .3) * Math.min(1.3, .6 + .5 * land)));
       oc.style.setProperty('--fxm-d', (ad - 1) * 42 + 'ms');
       pulse(oc, 'fxm-rip', 520 + ad * 42);
-    }
+    });
   }
 
   /* ---------- 4: Auswählen ---------- */
-  var dirty = [], dirtyT = false;
+  var dirty = new Set();
+  function isSel(hc) { return !!hc && hc.classList.contains('sel'); }
+  /* Nachbar einer gewählten Karte rückt von ihr weg (Karten zwischen zwei gewählten bleiben, wo sie sind) */
   function spread(hand) {
-    var kids = hand.children, n = kids.length, i, by = [], any = false;
-    for (i = 0; i < n; i++) { by[idx(kids[i], i)] = kids[i]; if (kids[i].classList.contains('sel')) any = true; }
-    var on = any && live();
-    for (i = 0; i < by.length; i++) {
-      var o = by[i];
-      if (!o) continue;
-      var me = o.classList.contains('sel'), l = by[i - 1], r = by[i + 1];
-      /* Nachbar einer gewählten Karte rückt von ihr weg (Karten zwischen zwei gewählten bleiben, wo sie sind) */
-      var pl = on && !me && !!r && r.classList.contains('sel'), pr = on && !me && !!l && l.classList.contains('sel');
-      if (pl && pr) pl = pr = false;
-      if (o._fxmL !== pl) { o._fxmL = pl; o.classList.toggle('fxm-pl', pl); }
-      if (o._fxmR !== pr) { o._fxmR = pr; o.classList.toggle('fxm-pr', pr); }
-    }
+    var by = [];
+    all(hand, '.hc').forEach(function (hc) { by[hc._i] = hc; });
+    by.forEach(function (hc, i) {
+      var on = P() > 0 && !isSel(hc), l = on && isSel(by[i - 1]), r = on && isSel(by[i + 1]);
+      hc.classList.toggle('fxm-pl', r && !l);
+      hc.classList.toggle('fxm-pr', l && !r);
+    });
   }
   function mark(hand) {
-    if (dirty.indexOf(hand) < 0) dirty.push(hand);
-    if (dirtyT) return;
-    dirtyT = true;
-    win.requestAnimationFrame(function () {
-      dirtyT = false;
-      var l = dirty;
-      dirty = [];
-      for (var i = 0; i < l.length; i++) { try { spread(l[i]); } catch (e) { console.error(e); } }
-    });
+    if (!dirty.size) win.requestAnimationFrame(function () { dirty.forEach(spread); dirty.clear(); });
+    dirty.add(hand);
   }
   function seen(hc) {
     hc._fxmIn = hc.classList.contains('incoming');
-    hc._fxmSel = hc.classList.contains('sel');
+    hc._fxmSel = isSel(hc);
   }
-  var mo = new MutationObserver(function (ms) {
-    var shown = null, i, j;
-    try {
-      for (i = 0; i < ms.length; i++) {
-        var m = ms[i], t = m.target;
+  HANDS.forEach(function (hand) {
+    all(hand, '.hc').forEach(seen);
+    K.watch(hand, { attributes: true, attributeFilter: ['class'], subtree: true, childList: true }, function (ms) {
+      var shown = [];
+      ms.forEach(function (m) {
+        var t = m.target;
         if (m.type === 'childList') {
-          if (!t.classList.contains('hand')) continue;
-          for (j = 0; j < m.addedNodes.length; j++) if (m.addedNodes[j].nodeType === 1) seen(m.addedNodes[j]);
-          mark(t);
-          continue;
+          if (t !== hand) return;
+          m.addedNodes.forEach(seen);
+          mark(hand);
+          return;
         }
-        if (!t.classList.contains('hc') || !t.parentNode) continue;
-        var inc = t.classList.contains('incoming'), sel = t.classList.contains('sel');
-        if (t._fxmIn && !inc) (shown = shown || []).push(t);
-        t._fxmIn = inc;
-        if (t._fxmSel !== undefined && t._fxmSel !== sel) {
-          mark(t.parentNode);
-          if (live()) { var c = cardOf(t); if (c && !c.classList.contains('lifted')) pulse(c, sel ? 'fxm-sel' : 'fxm-unsel', sel ? 520 : 320); }
-        }
-        t._fxmSel = sel;
-      }
-      if (shown) reveal(shown);
-    } catch (e) { console.error(e); }
-  });
-  HANDS.forEach(function (id) {
-    var h = doc.getElementById(id);
-    if (!h) return;
-    for (var i = 0; i < h.children.length; i++) seen(h.children[i]);
-    mo.observe(h, { attributes: true, attributeFilter: ['class'], subtree: true, childList: true });
+        if (!t.classList.contains('hc') || !t.parentNode) return;
+        var wasIn = t._fxmIn, wasSel = t._fxmSel, sel = isSel(t);
+        seen(t);
+        if (wasIn && !t._fxmIn) shown.push(t);
+        if (wasSel === sel) return;
+        mark(hand);
+        if (P() && !t._card.classList.contains('lifted')) pulse(t._card, sel ? 'fxm-sel' : 'fxm-unsel', sel ? 520 : 320);
+      });
+      reveal(shown);
+    });
   });
 
   /* ---------- 3: Rückstoß des Nachziehstapels ---------- */
   var stockAt = -1e9, stockR = [];
   function stocks() {
-    var t = now();
-    if (t - stockAt < 400) return stockR;
-    stockAt = t;
-    stockR = [];
-    for (var i = 0; i < STOCKS.length; i++) {
-      var n = doc.getElementById(STOCKS[i][0]), r = n ? n.getBoundingClientRect() : null;
-      if (r && r.width) stockR.push({ n: doc.getElementById(STOCKS[i][1]) || n, x: r.left, y: r.top, w: r.width, h: r.height, next: 0 });
+    if (now() - stockAt >= 400) {
+      stockAt = now();
+      stockR = STOCKS.map(function (id) { return { n: $(id[1]), r: rect($(id[0])), next: 0 }; }).filter(function (s) { return s.r; });
     }
     return stockR;
   }
-  FXK.on('fly', function (d) {
-    if (!live() || !d.from || !d.to) return;
-    try {
-      var f = d.from, cx = f.x + f.w / 2, cy = f.y + f.h / 2, l = stocks(), i;
-      for (i = 0; i < l.length; i++) {
-        var s = l[i];
-        if (cx < s.x || cx > s.x + s.w || cy < s.y || cy > s.y + s.h) continue;
-        var dl = Math.max(0, (d.opt && d.opt.delay) || 0), at = now() + dl;
-        if (at < s.next) return;                 // im Strom: höchstens ein Ruck je 90 ms
-        s.next = at + 90;
-        var dx = d.to.x + d.to.w / 2 - cx, dy = d.to.y + d.to.h / 2 - cy, m = Math.sqrt(dx * dx + dy * dy) || 1;
-        kick(s.n, -dx / m, -dy / m, dl);
-        return;
-      }
-    } catch (e) { console.error(e); }
-  });
-  function kick(n, ux, uy, dl) {
-    function go() {
-      if (!live() || !n.isConnected) return;
-      n.style.setProperty('--fxm-x', Math.round(ux * 60) / 10 + 'px');
-      n.style.setProperty('--fxm-y', Math.round(uy * 60) / 10 + 'px');
-      pulse(n, 'fxm-kick', 460);
+  FX.on('fly', function (d) {
+    if (!P() || !d.from || !d.to) return;
+    var c = mid(d.from), to = mid(d.to), dl = Math.max(0, d.opt.delay || 0), at = now() + dl;
+    var s = stocks().find(function (o) { var r = o.r; return c.x >= r.x && c.x <= r.x + r.w && c.y >= r.y && c.y <= r.y + r.h; });
+    if (!s || at < s.next) return;   /* im Strom: höchstens ein Ruck je 90 ms */
+    s.next = at + 90;
+    var dx = to.x - c.x, dy = to.y - c.y, m = Math.sqrt(dx * dx + dy * dy) || 1;
+    function kick() {
+      if (!P()) return;
+      s.n.style.setProperty('--fxm-x', Math.round(-dx / m * 60) / 10 + 'px');
+      s.n.style.setProperty('--fxm-y', Math.round(-dy / m * 60) / 10 + 'px');
+      pulse(s.n, 'fxm-kick', 460);
     }
-    if (dl > 8) setTimeout(go, dl); else go();
-  }
+    if (dl > 8) setTimeout(kick, dl); else kick();
+  });
 
   /* 3D-Neigung fliegender Karten (juice.js) nur auf voller Stufe und nicht auf gebremsten Geräten */
-  function syncTilt() { if (win.Juice && win.Juice.cfg) win.Juice.cfg.tilt = FXK.power() > 1 && !FXK.lite(); }
+  function syncTilt() { win.Juice.cfg.tilt = P() > 1 && !FX.lite(); }
   syncTilt();
-  FXK.on('level', function (d) {
+  FX.on('level', function (d) {
     syncTilt();
     stockAt = -1e9;
-    HANDS.forEach(function (id) { var h = doc.getElementById(id); if (h) mark(h); });
+    HANDS.forEach(mark);
     if (!d.power) landed = [];
   });
 })();

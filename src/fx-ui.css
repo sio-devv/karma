@@ -3,9 +3,7 @@
  * Bewegung auf fremden Knoten nur über die Einzel-Eigenschaften translate / rotate / scale (Juice schreibt transform). */
 
 /* ---------- Eigene Ebene (Wellen, Glanz, Schieber, Wisch, Spotlight) ---------- */
-.fxu-layer { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 96; pointer-events: none; overflow: hidden; contain: strict; }
-html.fx-0 .fxu-layer { display: none; }
-.fxu-layer > * { position: absolute; pointer-events: none; }
+#fxuLayer > * { position: absolute; pointer-events: none; }
 .fxu-rip { overflow: hidden; }
 .fxu-rip i { position: absolute; border-radius: 50%; background: rgba(255, 255, 255, .5); will-change: transform, opacity; }
 .fxu-rip.soft i { background: rgba(var(--hi-c), .42); }
@@ -45,9 +43,9 @@ html.fx-2 .foot > .btn:not(.sec):not(.ghost):not(.danger):not(:disabled) { anima
 @keyframes fxu-breathe { 50% { filter: brightness(1.12) saturate(1.08); } }
 
 /* ---------- 2. Startseite ---------- */
-html:not(.fx-0) .logo .fxu-ll { display: inline-block; transform-origin: 50% 80%;
-  animation: fxu-ll-wob 3.2s ease-in-out calc(.9s + var(--i) * -.38s) infinite; }
-html.fx-1 .logo .fxu-ll { animation-iteration-count: 2; }
+/* (Stufe 2 wiegt dauernd: fx-screens.css) */
+.logo .fxu-ll { display: inline-block; transform-origin: 50% 80%; }
+html.fx-1 .logo .fxu-ll { animation: fxu-ll-wob 3.2s ease-in-out calc(.9s + var(--i) * -.38s) 2; }
 @keyframes fxu-ll-wob { 0%, 100% { translate: 0 0; rotate: 0deg; } 25% { translate: 0 -.075em; rotate: 3.4deg; } 75% { translate: 0 .05em; rotate: -3.4deg; } }
 html.fx-2 .logo { filter: drop-shadow(0 0 18px rgba(var(--acc), .28)); }
 /* Fächer wippt: jede Karte schwingt leicht versetzt um den gemeinsamen Drehpunkt (rotate, nicht transform) */
@@ -68,12 +66,13 @@ html.fx-2 .fx .bigword.bad .bw-t { filter: drop-shadow(-1.5px 0 0 rgba(255, 40, 
 
 /* ---------- 6. Plätze: wer dran ist, bekommt umlaufendes Licht ---------- */
 @property --fxu-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-/* KARMA: Kasten des Gegners – Lichtpunkt läuft um den Rand (Phase kommt aus JS, weil die Kästen neu gebaut werden) */
+/* KARMA: Kasten des Gegners – Lichtpunkt läuft um den Rand (Phase kommt aus JS, weil die Kästen neu gebaut werden).
+   In 60 Stufen: Der Winkel lässt sich nur durch Neuzeichnen drehen, 25 Mal pro Sekunde reicht dafür */
 html.fx-2 .opp.turn::after { content: ""; position: absolute; top: -3px; left: -3px; right: -3px; bottom: -3px; border-radius: inherit; padding: 3px; pointer-events: none; z-index: 2;
   background: conic-gradient(from var(--fxu-a), rgba(255, 255, 255, 0) 0deg, rgba(255, 255, 255, 0) 250deg, rgba(var(--acc), .9) 325deg, #fff 352deg, rgba(255, 255, 255, 0) 360deg);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
-  animation: fxu-orbit 2.4s linear var(--fxu-ph, 0ms) infinite; }
+  animation: fxu-orbit 2.4s steps(60) var(--fxu-ph, 0ms) infinite; }
 @keyframes fxu-orbit { to { --fxu-a: 360deg; } }
 /* Durak / Naurang: runder Avatar – ein Komet kreist außen um die Uhr (nur rotate, läuft im Compositor) */
 html:not(.fx-0) .dkc.wait .dkc-av::before { content: ""; position: absolute; top: -7px; left: -7px; right: -7px; bottom: -7px; border-radius: 50%; pointer-events: none;
@@ -97,7 +96,7 @@ html:not(.fx-0) .sheet-wrap[data-fxu-in] .sheet > :nth-child(6) { --fxu-k: 4; }
 html:not(.fx-0) .sheet-wrap[data-fxu-in] .sheet > :nth-child(7) { --fxu-k: 5; }
 html:not(.fx-0) .sheet-wrap[data-fxu-in] .sheet > :nth-child(n+8) { --fxu-k: 6; }
 /* in einem Blatt mit nur einem Inhaltsblock (Menü, Einstellungen): dessen Zeilen gestaffelt */
-html:not(.fx-0) .sheet-wrap[data-fxu-in] .sheet > :is(.menu-btns, .menu-set, .dz, .game-list, .rooms) > * { animation: fxu-rise .44s cubic-bezier(.2, 1.35, .4, 1) backwards; animation-delay: calc(.1s + var(--fxu-k, 0) * .045s + var(--fxu-j, 0) * .035s); }
+html:not(.fx-0) .sheet-wrap[data-fxu-in] .sheet > :is(.menu-btns, .menu-set) > * { animation: fxu-rise .44s cubic-bezier(.2, 1.35, .4, 1) backwards; animation-delay: calc(.1s + var(--fxu-k, 0) * .045s + var(--fxu-j, 0) * .035s); }
 html:not(.fx-0) .sheet-wrap[data-fxu-in] .sheet > * > :nth-child(2) { --fxu-j: 1; }
 html:not(.fx-0) .sheet-wrap[data-fxu-in] .sheet > * > :nth-child(3) { --fxu-j: 2; }
 html:not(.fx-0) .sheet-wrap[data-fxu-in] .sheet > * > :nth-child(4) { --fxu-j: 3; }

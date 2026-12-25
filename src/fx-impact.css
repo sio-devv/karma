@@ -1,6 +1,11 @@
-/* fx-impact – eigene Schicht für den Hieb (Durak: Schlagen). Partikel laufen über die gemeinsame Leinwand (fx-core). */
-html:not(.fx-0) #fxiLayer { position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 57; overflow: hidden; contain: strict; }
-html.fx-0 #fxiLayer { display: none; }
+/* Eigene Ebenen der Effekte (fx-kit.js: layer) – leer, sobald die Effekte aus sind */
+#fxiLayer, #fxuLayer, #fxmLayer, #fxmTop { position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; contain: strict; }
+#fxmLayer { z-index: 56; }
+#fxiLayer { z-index: 57; }
+#fxmTop { z-index: 59; }
+#fxuLayer { z-index: 96; }
+
+/* fx-impact – Hieb (Durak: Schlagen) und Serien-Zähler. Partikel laufen über die gemeinsame Leinwand (fx-core). */
 
 /* Schnittlinie: schießt quer über die Karte, dünnt aus und verblasst */
 html:not(.fx-0) .fxi-slash {

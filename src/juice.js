@@ -16,9 +16,9 @@
 var Juice = (function () {
   'use strict';
   var doc = document, win = window;
-  var perf = win.performance;
-  var clock = perf && perf.now ? function () { return perf.now(); } : function () { return Date.now(); };
-  var rAF = win.requestAnimationFrame ? function (f) { win.requestAnimationFrame(f); } : function (f) { setTimeout(f, 16); };
+  function clock() { return win.performance.now(); }
+  /* Rückruf von außen: ein Fehler darin darf die Schleife nicht anhalten */
+  function call(fn, a) { try { fn(a); } catch (e) { console.error(e); } }
 
   /* Federn [k, c] bei Masse 1 (Tabelle 2.2). calm ersetzt im Ruhig-Modus alle anderen. */
   var PRESET = {
@@ -38,15 +38,13 @@ var Juice = (function () {
   var CFG = { tilt: true };
 
   /* ---------- Ruhig-Modus: prefers-reduced-motion oder Einstellung „Bewegung: Ruhig“ (je Gerät) ---------- */
-  var mq = win.matchMedia ? win.matchMedia('(prefers-reduced-motion: reduce)') : null;
-  var calmPref = false;
-  try { calmPref = win.localStorage.getItem('karma.motion') === 'ruhig'; } catch (e) { calmPref = false; }
-  function reduced() { return calmPref || !!(mq && mq.matches); }
-  function syncCalm() { try { doc.documentElement.classList.toggle('calm', reduced()); } catch (e) {} }
+  var mq = win.matchMedia('(prefers-reduced-motion: reduce)'), calmPref = false;
+  try { calmPref = win.localStorage.getItem('karma.motion') === 'ruhig'; } catch (e) {}
+  function reduced() { return calmPref || mq.matches; }
+  function syncCalm() { doc.documentElement.classList.toggle('calm', reduced()); }
   syncCalm();
-  if (mq) {
-    try { mq.addEventListener('change', syncCalm); } catch (e) { try { mq.addListener(syncCalm); } catch (e2) {} }
-  }
+  if (mq.addEventListener) mq.addEventListener('change', syncCalm);
+  else if (mq.addListener) mq.addListener(syncCalm);   /* Safari bis 13 */
   function setCalm(on) {
     calmPref = !!on;
     try { win.localStorage.setItem('karma.motion', calmPref ? 'ruhig' : 'voll'); } catch (e) {}
@@ -55,19 +53,16 @@ var Juice = (function () {
 
   /* ---------- Zustand der Schleife ---------- */
   var awake = [], waits = [], timers = [], running = false, last = 0, speed = 1, instant = false;
-  var st = { frames: 0, sum: 0, slow: 0, max: 0 };
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function r2(n) { return Math.round(n * 100) / 100; }
   function r3(n) { return Math.round(n * 1000) / 1000; }
   function lerp(a, b, t) { return a + (b - a) * t; }
   var EASE = {
-    linear: function (t) { return t; },
     outCubic: function (t) { var u = 1 - t; return 1 - u * u * u; },
     outQuad: function (t) { return 1 - (1 - t) * (1 - t); },
     inOutQuad: function (t) { return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t); },
-    inQuad: function (t) { return t * t; },
-    inOutCubic: function (t) { return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+    inQuad: function (t) { return t * t; }
   };
   /* Flug mit Federende: weicher Anlauf (k^1,3), dann schießt die Karte über das Ziel hinaus und setzt sich bei
    * k = 1 genau darauf – das Überschwingen liegt IM Flug, die Promise löst also nicht später auf als bisher.
@@ -130,13 +125,13 @@ var Juice = (function () {
     if (running) return;
     running = true;
     last = clock();
-    rAF(frame);
+    win.requestAnimationFrame(frame);
   }
   function set(b, vals) {
     for (var ch in vals) {
       if (!(ch in b.p) || vals[ch] == null) continue;
       b.p[ch] = vals[ch]; b.t[ch] = vals[ch]; b.v[ch] = 0; b.on[ch] = false; b.hold[ch] = 0;
-      if (b.tw && b.tw.ch[ch]) delete b.tw.ch[ch];
+      if (b.tw) delete b.tw.ch[ch];
     }
     write(b, !b.awake);
     return b;
@@ -146,7 +141,7 @@ var Juice = (function () {
     var kc = presetOf(preset), any = false;
     for (var ch in tg) {
       if (!(ch in b.p) || tg[ch] == null) continue;
-      if (b.tw && b.tw.ch[ch]) delete b.tw.ch[ch];
+      if (b.tw) delete b.tw.ch[ch];
       b.t[ch] = tg[ch];
       b.k[ch] = kc[0]; b.c[ch] = kc[1];
       if (vel && vel[ch] != null) b.v[ch] = vel[ch];
@@ -169,9 +164,8 @@ var Juice = (function () {
     return b;
   }
   function onRest(b, ev, fn) {
-    if (!b || ev !== 'rest' || typeof fn !== 'function') return;
-    if (!b.awake) { Promise.resolve().then(fn); return; }
-    b.rest.push(fn);
+    if (!b) return;
+    if (b.awake) b.rest.push(fn); else Promise.resolve().then(fn);
   }
 
   /* ---------- Schreiben: nur wenn sich der String ändert ----------
@@ -184,7 +178,6 @@ var Juice = (function () {
    * ohne transform, sonst würde der Glanz im 3D-Kontext eines Umdreh-Klons eine eigene Ebene (2.10).
    * Deckkraft: o = 1 wird als '' geschrieben (Stylesheet gilt). Darum dürfen Knoten, die Juice ein- oder ausblendet,
    * im CSS keine Deckkraft ≠ 1 haben – sonst springt der Knoten bei o = 1 auf den CSS-Wert zurück. */
-  var GL_FIX = '0.14', GL_FIXT = '';
   function write(b, sleep) {
     var p = b.p, node = b.node, d2 = sleep || !b.fx;
     var x = sleep ? Math.round(p.x) : r2(p.x), y = sleep ? Math.round(p.y) : r2(p.y);
@@ -216,11 +209,8 @@ var Juice = (function () {
         if (so !== b.sho) { b.sh.style.opacity = so; b.sho = so; }
       }
       if (b.gl) {
-        var gs, go;
-        if (b.glLive) {
-          gs = 'translateX(' + r2(clamp(ryv * 3.2 + rxv * 1.6, -60, 60)) + '%)';
-          go = String(r3(clamp(.08 + .32 * L, 0, 1)));
-        } else { gs = GL_FIXT; go = GL_FIX; }
+        var gs = b.glLive ? 'translateX(' + r2(clamp(ryv * 3.2 + rxv * 1.6, -60, 60)) + '%)' : '';
+        var go = b.glLive ? String(r3(clamp(.08 + .32 * L, 0, 1))) : '0.14';
         if (gs !== b.gls) { b.gl.style.transform = gs; b.gls = gs; }
         if (go !== b.glo) { b.gl.style.opacity = go; b.glo = go; }
       }
@@ -249,7 +239,7 @@ var Juice = (function () {
     w.el += d * 1000;
     var k = (w.el - w.delay) / w.dur;
     if (k < 0) return;
-    if (!w.started) { w.started = true; if (w.onStart) { try { w.onStart(); } catch (e) { console.error(e); } } }
+    if (w.onStart) { call(w.onStart); w.onStart = null; }
     if (k > 1) k = 1;
     applyTween(b, w, k);
     if (k >= 1) land(b, w, false);
@@ -302,16 +292,16 @@ var Juice = (function () {
           if (b.d3 && w.ty && !w.flip) { b.v.ry = -w.ty * 16; b.k.ry = SW[0]; b.c.ry = SW[1]; b.on.ry = true; b.hold.ry = 1; }
         }
       }
-      if (w.flip && w.own.ry) { b.v.ry = -245; b.k.ry = PRESET.lift[0]; b.c.ry = PRESET.lift[1]; b.on.ry = true; }
+      if (w.flip) { b.v.ry = -245; b.k.ry = PRESET.lift[0]; b.c.ry = PRESET.lift[1]; b.on.ry = true; }
     }
-    if (w.onLand) { try { w.onLand(quiet); } catch (e) { console.error(e); } }
+    if (w.onLand) call(w.onLand, quiet);
     w.resolve();
     if (w.remove || w.onEnd) {
       var prev = b.after;
       b.after = function () {
         if (prev) prev();
         if (w.remove && b.node.parentNode) b.node.parentNode.removeChild(b.node);
-        if (w.onEnd) { try { w.onEnd(); } catch (e) { console.error(e); } }
+        if (w.onEnd) call(w.onEnd);
       };
     }
   }
@@ -320,15 +310,13 @@ var Juice = (function () {
     if (b.tw) land(b, b.tw, true);
     b.after = null;
   }
+  /* extra: Zutaten eines Flugs (land, arc, spin, bump, liftArc, flip, herm, ant, tx, ty, dir) */
   function makeTween(b, from, to, opt, extra) {
-    var w = {
+    var w = Object.assign({
       el: 0, delay: opt.delay || 0, dur: Math.max(1, opt.dur || 300), ease: EASE[opt.ease] || opt.ease || EASE.outCubic,
-      from: from, to: to, ch: {}, own: {}, arc: 0, spin: 0, bump: 0, liftArc: 0, flip: false, herm: null, land: 0,
-      ant: null, tx: 0, ty: 0, dir: 0,
-      onLand: opt.onLand || null, onStart: opt.onStart || null, onEnd: opt.onEnd || null, remove: !!opt.remove, started: false
-    };
-    for (var ch in to) { w.ch[ch] = 1; w.own[ch] = 1; }
-    if (extra) for (var x in extra) w[x] = extra[x];
+      from: from, to: to, ch: {}, onLand: opt.onLand, onStart: opt.onStart, onEnd: opt.onEnd, remove: opt.remove
+    }, extra);
+    for (var ch in to) w.ch[ch] = 1;
     var pr = new Promise(function (res) { w.resolve = res; });
     takeOver(b);
     for (var c2 in from) { b.p[c2] = from[c2]; b.on[c2] = false; b.v[c2] = 0; }
@@ -341,36 +329,29 @@ var Juice = (function () {
   /* Allgemeiner Tween auf beliebigen Kanälen: Juice.tween(b, {o: 0, y: -20}, {dur, ease, delay}) -> Promise */
   function tween(b, tg, opt) {
     opt = opt || {};
-    if (b && !b.p) b = body(b);
+    if (!b.p) b = body(b);
     var from = {}, to2 = {};
     for (var ch in tg) { if (ch in b.p && tg[ch] != null) { from[ch] = b.p[ch]; to2[ch] = tg[ch]; } }
     if (reduced() && opt.dur > 150) opt.dur = Math.min(opt.dur, 180);
-    return makeTween(b, from, to2, opt, null);
+    return makeTween(b, from, to2, opt);
   }
   /* Klon-Körper für #fx: Hülle .jb mit Schatten, Karte mit Lackglanz; back = Rückseite (Umdrehen im Flug).
    * w = Kartenbreite in px. Gibt die Hülle zurück (Körper hängt an hülle._jb). */
+  function mk(tag, cls) { var n = doc.createElement(tag); n.className = cls; return n; }
   function card(face, w, back, layer) {
-    var h = Math.round(w * 1.4 * 100) / 100;
-    var jb = doc.createElement('div'), sh = doc.createElement('div'), inner = face;
-    jb.className = 'jb';
-    sh.className = 'jb-sh';
+    var h = r2(w * 1.4), jb = mk('div', 'jb'), sh = mk('div', 'jb-sh'), inner = face, gl = null;
     jb.appendChild(sh);
     face.style.setProperty('--w', w + 'px');
-    /* Umdreh-Klone ohne Glanz: im 3D-Kontext würde er eine eigene Ebene (Austeilen: viele Klone zugleich, 2.10) */
-    var gl = null;
-    if (!back) {
-      gl = doc.createElement('i');
-      gl.className = 'gl';
-      face.appendChild(gl);
-    }
     if (back) {
       back.style.setProperty('--w', w + 'px');
       back.classList.add('jb-back');
       face.classList.add('jb-face');
-      inner = doc.createElement('div');
-      inner.className = 'jb-in';
+      inner = mk('div', 'jb-in');
       inner.appendChild(face);
       inner.appendChild(back);
+    } else {
+      /* Umdreh-Klone ohne Glanz: im 3D-Kontext würde er eine eigene Ebene (Austeilen: viele Klone zugleich, 2.10) */
+      gl = face.appendChild(mk('i', 'gl'));
     }
     jb.appendChild(inner);
     jb.style.width = w + 'px';
@@ -402,8 +383,7 @@ var Juice = (function () {
     f.lift = from ? 0 : b.p.lift; t.lift = 0;
     f.rx = from ? 0 : b.p.rx; t.rx = 0;
     f.ry = from ? 0 : b.p.ry; t.ry = 0;
-    if (opt.o != null) { f.o = from ? (opt.fromO != null ? opt.fromO : 1) : b.p.o; t.o = opt.o; }
-    else if (opt.fromO != null) { f.o = opt.fromO; t.o = 1; }
+    if (opt.o != null) { f.o = from ? 1 : b.p.o; t.o = opt.o; }
     /* still: Mitläufer in einem Strom – fester Schatten, keine eigene Ebene dafür (2.10) */
     b.shFix = opt.still ? .45 : null;
     var o2 = { delay: opt.delay || 0, onLand: opt.onLand, onStart: opt.onStart, onEnd: opt.onEnd, remove: !opt.keep };
@@ -422,7 +402,7 @@ var Juice = (function () {
       ex.arc = opt.arc != null ? opt.arc : Math.min(84, dist * .19);
       ex.spin = opt.spin != null ? opt.spin : sgn * (10 + Math.random() * 12);
       /* Schräglage in Flugrichtung – auch dort, wo der Aufrufer den zufälligen Drall abgeschaltet hat */
-      ex.spin += (opt.lean != null ? opt.lean : 7) * ux * far;
+      ex.spin += 7 * ux * far;
       ex.liftArc = opt.lift != null ? opt.lift : 1;
       ex.bump = (opt.flip ? .14 : .1) * (.4 + .6 * far);
       ex.dir = sgn * far;
@@ -528,7 +508,6 @@ var Juice = (function () {
   /* ---------- Fertige Bausteine ---------- */
   /* Ungültig: kurzes Wackeln und roter Rand (Ruhig: nur der Rand, 200 ms) */
   function flash(node) {
-    if (!node || !node.classList) return;
     clearTimeout(node._jbad);
     node.classList.add('jbad');
     node._jbad = setTimeout(function () { node.classList.remove('jbad'); }, reduced() ? 200 : 140);
@@ -550,18 +529,17 @@ var Juice = (function () {
   /* Hand neu ordnen: je Knoten Ziel {x, y, r} per Feder hand (schwingt sichtbar über), 18 ms Versatz vom Loch nach außen */
   function reflow(nodes, tfs, gap) {
     var calm = reduced();
-    for (var i = 0; i < nodes.length; i++) {
-      var n = nodes[i], tf = tfs[i], b = n._jb;
-      if (!b) { b = new Body(n, {}); b._rf = tf; set(b, tf); continue; }
+    nodes.forEach(function (n, i) {
+      var tf = tfs[i], b = n._jb, fresh = !b;
+      if (fresh) b = body(n);
       b._rf = tf;                     // ein noch wartender älterer Versatz-Timer gilt nicht mehr
-      if (b.t.x === tf.x && b.t.y === tf.y && b.t.r === tf.r && !b.on.x && !b.on.y && !b.on.r) {
-        if (b.p.x === tf.x && b.p.y === tf.y && b.p.r === tf.r) continue;
-      }
+      if (fresh) { set(b, tf); return; }
+      if (['x', 'y', 'r'].every(function (ch) { return b.p[ch] === tf[ch] && b.t[ch] === tf[ch] && !b.on[ch]; })) return;
+      function go() { if (b._rf === tf) to(b, { x: tf.x, y: tf.y, r: tf.r }, 'hand'); }
       var dl = gap == null || gap < 0 || calm ? 0 : Math.min(200, Math.abs(i - gap) * 18);
-      if (dl) later(dl, aimFn(b, tf)); else to(b, { x: tf.x, y: tf.y, r: tf.r }, 'hand');
-    }
+      if (dl) later(dl, go); else go();
+    });
   }
-  function aimFn(b, tf) { return function () { if (b._rf === tf) to(b, { x: tf.x, y: tf.y, r: tf.r }, 'hand'); }; }
 
   /* ---------- Zeit: warten, später, beschleunigen, alles beenden ---------- */
   function wait(ms) {
@@ -572,15 +550,11 @@ var Juice = (function () {
     timers.push({ at: clock() + ms, fn: fn });
     start();
   }
-  function hurry(f) {
-    f = f || 1;
-    if (f > speed) speed = f;
-  }
+  function hurry(f) { if (f > speed) speed = f; }
   /* Tempo zurück auf 1 (z. B. wenn eine eigene Aktion beginnt, nachdem ein Tipp oder ein Stau beschleunigt hat) */
   function relax() { speed = 1; }
   function finishBody(b) {
-    if (!b) return;
-    if (b.g) return;                  // unter dem Finger: nicht wegreißen
+    if (!b || b.g) return;            // unter dem Finger: nicht wegreißen
     if (b.lead && b.lead.b.g) return; // Mitläufer einer gezogenen Karte: folgt weiter dem Finger
     if (b.tw) land(b, b.tw, true);
     b.lead = null;
@@ -596,25 +570,14 @@ var Juice = (function () {
     instant = true;
     setTimeout(function () { instant = false; }, 0);
     var tl = timers; timers = [];
-    tl.forEach(function (t) { try { t.fn(); } catch (e) { console.error(e); } });
+    tl.forEach(function (t) { call(t.fn); });
     var wl = waits; waits = [];
     wl.forEach(function (w) { w.res(); });
-    var list = awake.slice();
-    for (var i = 0; i < list.length; i++) if (!list[i].deco) finishBody(list[i]);
+    awake.slice().forEach(function (b) { if (!b.deco) finishBody(b); });
   }
   function setInstant(on) { instant = !!on; }
   function busy() {
-    if (waits.length) return true;
-    for (var i = 0; i < awake.length; i++) {
-      var b = awake[i];
-      if (!b.deco && (b.tw || (b.fx && !b.g))) return true;
-    }
-    return false;
-  }
-  function stats(reset) {
-    var o = { frames: st.frames, avgDt: st.frames ? r2(st.sum / st.frames) : 0, slow: st.slow, max: r2(st.max), bodies: awake.length };
-    if (reset) st = { frames: 0, sum: 0, slow: 0, max: 0 };
-    return o;
+    return waits.length > 0 || awake.some(function (b) { return !b.deco && (b.tw || (b.fx && !b.g)); });
   }
 
   /* ---------- Schleife ---------- */
@@ -627,7 +590,7 @@ var Juice = (function () {
     write(b, true);
     var cbs = b.rest;
     b.rest = [];
-    cbs.forEach(function (f) { try { f(); } catch (e) { console.error(e); } });
+    cbs.forEach(function (f) { call(f); });
     runAfter(b);
   }
   function runAfter(b) {
@@ -638,18 +601,16 @@ var Juice = (function () {
   function frame() {
     var now = clock(), raw = now - last;
     last = now;
-    if (raw > 0) { st.frames++; st.sum += raw; if (raw > 20) st.slow++; if (raw > st.max) st.max = raw; }
     var d = Math.min(raw, 1000 / 30) / 1000, df = d * speed, i;
     if (timers.length) {
-      var due = [], keep = [];
-      for (i = 0; i < timers.length; i++) (timers[i].at <= now ? due : keep).push(timers[i]);
-      timers = keep;
-      due.forEach(function (t) { try { t.fn(); } catch (e) { console.error(e); } });
+      var due = timers.filter(function (t) { return t.at <= now; });
+      timers = timers.filter(function (t) { return t.at > now; });
+      due.forEach(function (t) { call(t.fn); });
     }
     if (waits.length) {
-      var wl = waits, done = [];
-      waits = [];
-      for (i = 0; i < wl.length; i++) { wl[i].left -= df * 1000; (wl[i].left <= 0 ? done : waits).push(wl[i]); }
+      waits.forEach(function (w) { w.left -= df * 1000; });
+      var done = waits.filter(function (w) { return w.left <= 0; });
+      waits = waits.filter(function (w) { return w.left > 0; });
       done.forEach(function (w) { w.res(); });
     }
     var list = awake.slice(), tw = 0;
@@ -666,7 +627,7 @@ var Juice = (function () {
       else sleep(b);
     }
     if (!tw && !waits.length) speed = 1;
-    if (awake.length || waits.length || timers.length) rAF(frame);
+    if (awake.length || waits.length || timers.length) win.requestAnimationFrame(frame);
     else running = false;
   }
 
@@ -674,13 +635,13 @@ var Juice = (function () {
   doc.addEventListener('visibilitychange', function () { if (doc.visibilityState === 'hidden') finishAll(); });
 
   return {
-    PRESET: PRESET, cfg: CFG,
+    cfg: CFG,
     body: body, to: to, kick: kick, set: set, on: onRest,
     fly: fly, tween: tween, card: card,
     grab: grab, move: move, magnet: magnet, release: release, trail: trail,
-    wobble: wobble, flash: flash, shake: shake, reflow: reflow,
+    wobble: wobble, shake: shake, reflow: reflow,
     wait: wait, later: later, hurry: hurry, relax: relax, finish: finishBody, finishAll: finishAll, instant: setInstant, busy: busy,
     reduced: reduced, setCalm: setCalm, calm: function () { return calmPref; },
-    stats: stats
+    stats: function () { return { bodies: awake.length }; }   /* für die Tests */
   };
 })();

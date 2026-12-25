@@ -10,13 +10,12 @@
 /* ---------- Die alten Variablen bekommen innerhalb der Oberfläche die Markenwerte ---------- */
 #k #start, #k #connect, #k #lobby, #k .sheet-wrap, #k .toast, #k .over-box, #k .won-box {
   color-scheme: dark;
-  --ink: var(--ds-ink); --mute: var(--ds-ink-2); --gold: var(--ds-ink); --gold-d: var(--ds-ink-2);
-  --acc: var(--ds-acc-rgb); --on-acc: var(--ds-on-acc); --dk: 9, 9, 12; --dim: rgba(9, 9, 12, .6);
+  --ink: var(--ds-ink); --mute: var(--ds-ink-2); --gold: var(--ds-ink);
+  --acc: var(--ds-acc-rgb); --dk: 9, 9, 12; --dim: rgba(9, 9, 12, .6);
   --panel: var(--ds-s1); --panel-2: var(--ds-s1); --line: var(--ds-line);
   --hi: var(--ds-ink); --hi-c: 247, 245, 240; --on-hi: var(--ds-on-light);
   --ok: var(--ds-ok); --bad: var(--ds-bad);
-  --row-bg: var(--ds-s2); --chip-bg: var(--ds-s2);
-  --r-panel: var(--ds-r-l); --r-in: var(--ds-r-m); --r-chip: var(--ds-r-pill); --btn-r: var(--ds-r-m);
+  --r-panel: var(--ds-r-l); --r-chip: var(--ds-r-pill); --btn-r: var(--ds-r-m);
   --f-head: var(--ds-f-display); --f-word: var(--ds-f-display); --f-num: var(--ds-f-display); --f-ui: var(--ds-f-ui);
   color: var(--ds-ink); font-family: var(--ds-f-ui); font-optical-sizing: auto;
 }
@@ -27,7 +26,7 @@
 /* ---------- Hintergrund außerhalb des Tischs: Nacht mit einem Lichtschein von oben ---------- */
 #k body:not([data-screen="game"]):not([data-screen="swap"]) #app { background: var(--ds-bg); }
 #k body:not([data-screen="game"]):not([data-screen="swap"]) #app::before {
-  top: 0; left: 0; width: 100%; height: 100%; transform: none; filter: none;
+  top: 0; left: 0; width: 100%; height: 100%; transform: none;
   background:
     radial-gradient(90% 55% at 50% -8%, rgba(var(--ds-acc-rgb), .34) 0%, rgba(var(--ds-acc-rgb), .1) 42%, rgba(var(--ds-acc-rgb), 0) 72%),
     radial-gradient(70% 45% at 100% 105%, rgba(86, 72, 255, .16) 0%, rgba(86, 72, 255, 0) 70%),
@@ -40,13 +39,15 @@
 
 /* ---------- Schrift: Wörter und Zahlen in der Display-Schrift, nie versal gesperrt ---------- */
 #k :is(#start, #connect, #lobby, .sheet-wrap, .over-box, .won-box) :is(.btn, .logo, .tb-title, .sheet-head h2, .mini-title, .cbx, .dialog h2, h2, .rank b, .rank-name, .dk-hstamp, .dk-hname, .dk-hav, .dk-pn, .dk-pav, .dk-pname, .dk-tn, .dk-rc, .wall-row, .con-box h2, .seg button, .pick button, .dz button,
-  .set-head, .opt-val, .gb-text b, .gt-name, .code-big, .menu-code b, .rgame, .lobby-look, .rooms-empty p, .av, .seat-count, .live-count, .btn-count, .gbadge, .occ.num) {
+  .set-head, .opt-val, .gb-text b, .gt-name, .code-big, .menu-code b, .rgame, .lobby-look, .rooms-empty p, .av, .seat-count, .live-count, .btn-count, .gbadge, .occ.num),
+#k :is(.g-top, #swap) :is(.tbar, .tb-title, .tb-side, .tsec), #k .chip, #k .chip small, #k .g-toast span, #k .actions .act-hint, #k .actions .btn, #k #swap .foot .btn,
+#k .dk-tag, #k .nr-miss span, #k .opp-name, #k .done-title, #k .pchip, #k .sw-clock, #k .give-up, #k .hand-info, #k .tinfo {
   font-family: var(--ds-f-display); text-transform: none; font-variant-caps: normal; letter-spacing: 0; text-shadow: none;
 }
 
 /* ---------- Knöpfe: greifbar, mit Kante; gedrückt sinken sie ein ---------- */
 #k :is(#start, #connect, #lobby, .sheet-wrap, .over-box, .won-box) .btn:not(.tgl) {
-  min-height: 54px; padding: 0 22px; border: 0; border-radius: var(--ds-r-m);
+  min-height: 54px; padding: 0 22px; border-radius: var(--ds-r-m);
   font-size: 17px; font-weight: 700; line-height: 1.1;
   color: var(--ds-on-acc);
   background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 55%), var(--ds-acc);
@@ -63,7 +64,6 @@
   box-shadow: inset 0 0 0 1px var(--ds-line), inset 0 1px 0 rgba(255, 255, 255, .07), 0 4px 0 #050507;
 }
 #k :is(#start, #connect, #lobby, .sheet-wrap, .over-box, .won-box) .btn.sec:active { box-shadow: inset 0 0 0 1px var(--ds-line), 0 1px 0 #050507; }
-#k :is(#start, #connect, #lobby, .sheet-wrap, .over-box, .won-box) .btn.ghost { color: var(--ds-ink-2); background: none; box-shadow: none; font-weight: 600; }
 #k :is(#start, #connect, #lobby, .sheet-wrap, .over-box, .won-box) .btn.danger {
   color: #ffd3d8; background: rgba(255, 77, 94, .14);
   box-shadow: inset 0 0 0 1px rgba(255, 77, 94, .38), 0 4px 0 #050507;
@@ -96,7 +96,7 @@
    Startseite: das Blatt als Bühne, darunter der Name groß und ruhig
    ==================================================================== */
 #k .start-inner { position: relative; max-width: 460px; padding: calc(64px + var(--ds-sp-2)) 22px calc(14px + var(--sab)); gap: var(--ds-sp-5); }
-#k .start-hero { gap: 0; padding: 0; }
+#k .start-hero { gap: 0; }
 #k .start-hero .logo-fan { --fw: clamp(74px, calc(var(--vh) * 12.4), 112px); width: calc(var(--fw) * 3.5); height: calc(var(--fw) * 2.08); margin: 0 auto calc(var(--fw) * .16); }
 #k .start-hero .logo-fan .fan-slot { top: calc(var(--fw) * .26); }
 #k .start-hero .logo-fan .card { box-shadow: var(--face-in), var(--card-out), 0 18px 34px rgba(0, 0, 0, .6); }
@@ -105,8 +105,7 @@
   content: ""; position: absolute; left: 50%; top: 46%; width: 190%; height: 190%; transform: translate(-50%, -50%); pointer-events: none;
   background: radial-gradient(closest-side, rgba(var(--ds-acc-rgb), .42) 0%, rgba(var(--ds-acc-rgb), .14) 45%, rgba(var(--ds-acc-rgb), 0) 100%);
 }
-#k .logo {
-  margin: 0; font-size: clamp(50px, 16.2vw, 88px); font-weight: 800; line-height: .9; letter-spacing: -.045em;
+#k .logo { font-size: clamp(50px, 16.2vw, 88px); font-weight: 800; line-height: .9;
   color: var(--ds-ink); font-variation-settings: "opsz" 96; white-space: nowrap;
 }
 #k .start-hero .tagline { display: block; margin: 14px 0 0; font-size: 17px; line-height: 1.3; font-weight: 500; color: var(--ds-ink-2); }
@@ -127,16 +126,16 @@
 #k .start-act { gap: var(--ds-sp-3); }
 #k .start-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; }
 #k .start-btns > .btn { grid-column: 1 / -1; }
-#k .start-btns > #btnCode, #k .start-btns > #btnLobbies { grid-column: auto; min-height: 56px; padding: 0 6px; font-size: clamp(13px, 3.75vw, 16px); border-radius: 18px; white-space: nowrap; gap: 7px; }
+#k .start-btns > #btnCode, #k .start-btns > #btnLobbies { grid-column: auto; white-space: nowrap; gap: 7px; }
 #k .live-count { min-width: 26px; height: 26px; padding: 0 7px; border-radius: 13px; font-size: 14px; font-weight: 800; color: var(--ds-on-acc); background: var(--ds-acc); box-shadow: 0 0 14px rgba(var(--ds-acc-rgb), .6); }
-#k .build { margin: 0; font-size: 11px; color: var(--ds-ink-3); opacity: .7; }
+#k .build { font-size: 11px; color: var(--ds-ink-3); opacity: .7; }
 
 /* Große Bildschirme (Mac, iPad quer): links Name und Knöpfe, rechts das Blatt als große Bühne */
 @media (min-width: 900px) and (min-height: 521px) {
   #k .start-inner { max-width: 1180px; padding: 80px 56px calc(28px + var(--sab)); display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 40px; align-content: center; justify-items: start; row-gap: 0; }
   #k .start-hero { display: contents; }
   #k .start-hero .logo-fan { grid-column: 2; grid-row: 1 / span 5; align-self: center; justify-self: center; --fw: clamp(112px, min(13.3vw, calc(var(--vh) * 22)), 160px); margin: 0; }
-  #k .logo { grid-column: 1; font-size: clamp(76px, calc(10.6vw - 16px), 109px); text-align: left; margin-left: -.05em; white-space: nowrap; }
+  #k .logo { grid-column: 1; font-size: clamp(76px, calc(10.6vw - 16px), 109px); text-align: left; margin-left: -.05em; }
   #k .start-hero .tagline { grid-column: 1; margin-top: 22px; font-size: 24px; text-align: left; }
   #k .start-games { grid-column: 1; justify-content: flex-start; margin-top: 22px; }
   #k .start-games span { height: 36px; font-size: 15px; padding: 0 16px 0 13px; }
@@ -167,8 +166,8 @@
 /* ====================================================================
    Verbinden
    ==================================================================== */
-#k .con-box h2 { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
-#k .con-box p { color: var(--ds-ink-2); font-size: 16px; }
+#k .con-box h2 { font-size: 30px; font-weight: 700; }
+#k .con-box p, #k .dialog p { color: var(--ds-ink-2); font-size: 16px; }
 #k .spinner { width: 44px; height: 44px; border: 4px solid var(--ds-s3); border-top-color: var(--ds-acc); }
 
 /* ====================================================================
@@ -189,12 +188,12 @@
 #k .game-banner .g-card { top: 11px; width: 40px; height: 56px; border-radius: 5px; }
 #k .game-banner .g-card.back { left: 24px; }
 #k .game-banner .g-card.fig { left: 54px; }
-#k .gb-text b { font-size: 30px; font-weight: 800; letter-spacing: -.02em; line-height: 1.05; }
-#k .gb-go { width: 36px; height: 36px; color: var(--ds-ink); background: var(--ds-s3); box-shadow: none; }
+#k .gb-text b { font-size: 30px; font-weight: 800; line-height: 1.05; }
+#k .gb-go { width: 36px; height: 36px; color: var(--ds-ink); background: var(--ds-s3); }
 /* Raumcode: groß, weiß, wie gestanzt */
 #k .code-card { padding: 12px 12px 12px 18px; }
-#k .code-big { font-size: clamp(34px, 10vw, 44px); font-weight: 800; letter-spacing: .1em; color: var(--ds-ink); font-variant-numeric: lining-nums tabular-nums; }
-#k .menu-code b { color: var(--ds-ink); letter-spacing: .1em; font-weight: 800; }
+#k .code-big { font-size: clamp(34px, 10vw, 44px); font-weight: 800; color: var(--ds-ink); font-variant-numeric: lining-nums tabular-nums; }
+#k .menu-code b { color: var(--ds-ink); font-weight: 800; }
 /* Plätze */
 #k .seat-box { padding: 14px 10px 12px; gap: 10px; }
 #k .seat-head { padding: 0 8px; }
@@ -208,16 +207,16 @@
 #k .seat.ghost .av { color: var(--ds-ink-2); background: none; box-shadow: none; }
 #k .seat.ghost .av::before { border: 2px dashed var(--ds-line-2); }
 #k .sn { font-size: 13px; font-weight: 600; }
-#k .sx.start { color: var(--ds-on-light); background: var(--ds-ink); }
+#k .sx.start, #k .gt-check, #k .badge.gold { color: var(--ds-on-light); background: var(--ds-ink); }
 /* Einstellungen des Spiels */
 #k #lobby .menu-set, #k .sheet .menu-set { padding: 14px 14px; gap: 12px; }
-#k .sheet .menu-set { border-radius: var(--ds-r-l); background: var(--ds-s2); box-shadow: none; }
+#k .sheet .menu-set { border-radius: var(--ds-r-l); background: var(--ds-s2); }
 #k :is(#lobby, .sheet-wrap) .set-row > span, #k .opt-label { font-size: 15px; font-weight: 600; color: var(--ds-ink); }
 #k :is(#lobby, .sheet-wrap) :is(.set-note, .deck-note, .muted, .hint) { color: var(--ds-ink-2); }
 #k .opt-val { font-size: 16px; font-weight: 700; color: var(--ds-ink); }
 #k .opt-chev { color: var(--ds-ink-2); background: var(--ds-s3); }
 /* Schalterreihen: vertiefte Bahn, gewählt = helle Taste */
-#k :is(#lobby, .sheet-wrap) .seg { gap: 4px; padding: 0; border-radius: 14px; background: var(--ds-s0); box-shadow: 0 0 0 4px var(--ds-s0), 0 0 0 5px var(--ds-line); margin: 4px; }
+#k :is(#lobby, .sheet-wrap) .seg { gap: 4px; border-radius: 14px; background: var(--ds-s0); box-shadow: 0 0 0 4px var(--ds-s0), 0 0 0 5px var(--ds-line); margin: 4px; }
 #k :is(#lobby, .sheet-wrap) .seg button { min-height: 40px; border-radius: 11px; font-size: 14px; font-weight: 700; color: var(--ds-ink-2); background: transparent; box-shadow: none; transition: color var(--ds-t-fast); }
 #k :is(#lobby, .sheet-wrap) .seg button[aria-pressed="true"] { color: var(--ds-on-light); background: var(--ds-ink); box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
 #k :is(#lobby, .sheet-wrap) .seg.slide button[aria-pressed="true"] { background: transparent; box-shadow: none; }
@@ -225,42 +224,36 @@
 #k :is(#lobby, .sheet-wrap) .seg.n5 button { font-size: 12px; }
 #k .pick button { min-height: 42px; padding: 0 16px; font-size: 14px; font-weight: 700; border-radius: var(--ds-r-pill); color: var(--ds-ink); background: var(--ds-s2); box-shadow: inset 0 0 0 1px var(--ds-line); }
 #k #lobby .pick button { background: var(--ds-s3); }
-#k .pick button[aria-pressed="true"] { color: var(--ds-on-light); background: var(--ds-ink); box-shadow: none; }
+#k .pick button[aria-pressed="true"], #k .rgo { color: var(--ds-on-light); background: var(--ds-ink); box-shadow: none; }
 #k .pick.who { border-left-color: var(--ds-line-2); }
 /* Tisch- und Kartenwahl: Bildkacheln, gewählt = heller Ring */
-#k .dz button { padding: 4px 4px 6px; gap: 5px; border-radius: 14px; font-size: 11.5px; font-weight: 600; color: var(--ds-ink-2); background: var(--ds-s2); box-shadow: none; }
+#k .dz button { gap: 5px; border-radius: 14px; font-weight: 600; color: var(--ds-ink-2); background: var(--ds-s2); box-shadow: none; }
 #k #lobby .dz button { background: var(--ds-s2); }
 #k .dz button i { border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
 #k .dz button[aria-pressed="true"] { color: var(--ds-ink); background: var(--ds-s3); box-shadow: inset 0 0 0 2px var(--ds-ink); }
 #k .dz.n10 button { font-size: 11px; padding: 4px 3px 6px; }
 /* Fußleiste */
 #k #lobby .foot { padding-top: 10px; }
-#k #btnStart { min-height: 62px; font-size: 19px; border-radius: 20px; }
 #k #lobby #btnStart:disabled { opacity: 1; color: var(--ds-ink-3); background: var(--ds-s2); box-shadow: inset 0 0 0 1px var(--ds-line); }
 #k .btn-count { background: rgba(0, 0, 0, .2); font-weight: 800; }
 #k .wait { color: var(--ds-ink-2); font-family: var(--ds-f-display); font-size: 16px; font-weight: 600; }
-#k .lobby-look { color: var(--ds-ink-2); }
 
 /* ====================================================================
    Sheets und Dialoge: feste dunkle Blätter mit großen Überschriften
    ==================================================================== */
-#k .sheet-wrap::before { background: rgba(4, 4, 6, .74); }
+#k .sheet-wrap::before, #k #over { background: rgba(4, 4, 6, .74); }
 #k .sheet { background: var(--ds-s1); border-radius: var(--ds-r-xl) var(--ds-r-xl) 0 0; padding: 10px 20px calc(20px + var(--sab)); box-shadow: inset 0 0 0 1px var(--ds-line), inset 0 1px 0 rgba(255, 255, 255, .08), 0 -20px 60px rgba(0, 0, 0, .6), 0 40px 0 0 var(--ds-s1); }
 #k .sheet-grip::before { width: 40px; height: 5px; background: var(--ds-s3); opacity: 1; }
 #k .sheet-head { margin: 0 -19px; padding: 8px 9px 10px 19px; background: var(--ds-s1); }
-#k .sheet-head h2 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+#k .sheet-head h2 { font-size: 26px; font-weight: 800; line-height: 1.1; }
 #k .sheet-head .icon-btn { width: 40px; height: 40px; background: var(--ds-s2); }
 #k .sheet-head .icon-btn svg { width: 18px; height: 18px; }
 #k .dialog { max-width: 380px; padding: 26px 22px 22px; gap: 12px; border-radius: var(--ds-r-xl); background: var(--ds-s1); box-shadow: inset 0 0 0 1px var(--ds-line), var(--ds-sh-3); }
-#k .dialog h2 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
-#k .dialog p { font-size: 16px; color: var(--ds-ink-2); }
+#k .dialog h2 { font-size: 24px; font-weight: 800; line-height: 1.15; }
 #k .dialog-btns { gap: 12px; margin-top: 12px; }
-@media (min-width: 700px) and (min-height: 521px) {
-  #k .sheet { border-radius: var(--ds-r-xl); padding-bottom: 22px; box-shadow: inset 0 0 0 1px var(--ds-line), var(--ds-sh-3); }
-}
 /* Kleine Sheets: Name und Raumcode */
 #k .mini-sheet { gap: 16px; }
-#k .mini-title { font-size: 28px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; padding-top: 6px; }
+#k .mini-title { font-size: 28px; font-weight: 800; line-height: 1.1; padding-top: 6px; }
 #k .sheet-wrap .name-in { text-align: center; min-height: 62px; font-size: 24px; font-weight: 700; }
 #k .cbx { border-radius: var(--ds-r-m); font-size: 34px; font-weight: 800; color: var(--ds-ink); background: var(--ds-s0); box-shadow: inset 0 0 0 1px var(--ds-line-2); }
 #k .cbx.on { box-shadow: inset 0 0 0 1.5px var(--ds-ink-3); }
@@ -286,91 +279,73 @@
 #k .game-tile::before { box-shadow: inset 0 0 0 1px var(--ds-line); }
 #k .game-tile::after { box-shadow: inset 0 0 0 2.5px var(--ds-ink); }
 #k .game-tile .g-art::after { background: linear-gradient(90deg, rgba(0, 0, 0, 0) 55%, rgba(30, 30, 39, .9)), radial-gradient(120% 90% at 50% 40%, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, .35)); }
-#k .gt-name { font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+#k .gt-name { font-size: 26px; font-weight: 800; }
 #k .gt-blurb { font-size: 14px; color: var(--ds-ink); }
 #k .gt-meta { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12.5px; font-weight: 600; color: var(--ds-ink-2); }
 #k .gt-meta::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--ds-acc-rgb)); box-shadow: 0 0 8px rgb(var(--ds-acc-rgb)); }
-#k .gt-check { color: var(--ds-on-light); background: var(--ds-ink); }
 #k .game-tile[aria-checked="true"] { box-shadow: 0 14px 30px rgba(0, 0, 0, .5); }
 @media (min-width: 700px) and (min-height: 521px) {
+  #k .sheet { border-radius: var(--ds-r-xl); padding-bottom: 22px; box-shadow: inset 0 0 0 1px var(--ds-line), var(--ds-sh-3); }
   #k .game-tile .g-art::after { background: linear-gradient(180deg, rgba(0, 0, 0, 0) 55%, rgba(30, 30, 39, .9)); }
 }
 /* Offene Lobbys */
 #k .rrow { min-height: 68px; border-radius: var(--ds-r-m); background: var(--ds-s2); box-shadow: inset 0 0 0 1px var(--ds-line); }
 #k .rmain b { font-family: var(--ds-f-display); font-size: 16px; }
-#k .rgo { color: var(--ds-on-light); background: var(--ds-ink); box-shadow: none; }
 #k .gbadge { font-weight: 800; background: rgb(var(--ds-karma)); }
 #k .gbadge.d { background: rgb(var(--ds-durak)); }
 #k .gbadge.n { background: rgb(var(--ds-naurang)); color: #04201d; }
 #k .rooms-empty p { font-size: 20px; font-weight: 700; }
-#k .rooms-skel i { border-radius: var(--ds-r-m); background: var(--ds-s2); }
+#k .rooms-skel i, #k .prow { border-radius: var(--ds-r-m); background: var(--ds-s2); }
 #k .badge { font-family: var(--ds-f-display); }
-#k .badge.gold { color: var(--ds-on-light); background: var(--ds-ink); }
-#k .plist.compact .prow, #k .prow { border-radius: var(--ds-r-m); background: var(--ds-s2); }
-#k .prow .psub { color: var(--ds-ink-2); }
-#k .wall { border-radius: var(--ds-r-m); background: var(--ds-s2); box-shadow: none; }
 #k :is(#start, .sheet-wrap) input[type="text"]:focus-visible { outline: none; }
 
 /* ====================================================================
    Ergebnis: Rundenende und Sieg in derselben Sprache – der Sieger steht auf der hellen Zeile
    ==================================================================== */
-#k body[data-game="durak"] :is(.over-box, .won-box) { --ds-acc-rgb: var(--ds-durak); --ds-acc: rgb(var(--ds-durak)); }
-#k body[data-game="naurang"] :is(.over-box, .won-box) { --ds-acc-rgb: var(--ds-naurang); --ds-acc: rgb(var(--ds-naurang)); --ds-on-acc: #02201c; }
-#k #over { background: rgba(4, 4, 6, .74); }
 #k #durak .dk-over { background: linear-gradient(to top, rgba(4, 4, 6, .92) 0%, rgba(4, 4, 6, .55) 45%, rgba(4, 4, 6, 0) 75%); }
 #k #naurang .nr-over { background: linear-gradient(to top, rgba(4, 4, 6, .7) 0%, rgba(4, 4, 6, 0) 34%); }
 #k .over-box, #k .won-box { background: var(--ds-s1); border-radius: var(--ds-r-xl); box-shadow: inset 0 0 0 1px var(--ds-line), inset 0 1px 0 rgba(255, 255, 255, .08), var(--ds-sh-3); }
 #k .over-box { max-width: 380px; padding: 26px 18px 18px; gap: 14px; }
 #k .over-box.dk-obox { max-width: 520px; padding: 16px 16px max(14px, var(--sab)); gap: 12px; border-radius: var(--ds-r-xl) var(--ds-r-xl) 0 0; }
-#k .over-box.nr-obox { padding-top: 4px; }
 #k .won-box { padding: 18px 18px 16px; gap: 10px; }
-#k :is(.over-box, .won-box) h2 { font-size: 32px; font-weight: 800; letter-spacing: -.025em; line-height: 1.05; color: var(--ds-ink); }
+#k :is(.over-box, .won-box) h2 { font-size: 32px; font-weight: 800; line-height: 1.05; color: var(--ds-ink); }
 #k .won-box h2 { font-size: 24px; }
 #k .over-star, #k .won-star { color: var(--ds-acc); filter: drop-shadow(0 0 14px rgba(var(--ds-acc-rgb), .6)); }
 #k .over-note, #k .won-box p { font-size: 15px; color: var(--ds-ink-2); }
 #k .over-list, #k .over-ranks { gap: 6px; }
-#k .rank { min-height: 50px; padding: 6px 14px; border-radius: var(--ds-r-m); background: var(--ds-s2); font-size: 16px; box-shadow: none; }
+#k .rank { min-height: 50px; padding: 6px 14px; border-radius: var(--ds-r-m); background: var(--ds-s2); font-size: 16px; }
 #k .rank b { min-width: 24px; font-size: 18px; font-weight: 800; color: var(--ds-ink-3); }
-#k .rank-name { font-size: 17px; font-weight: 700; color: var(--ds-ink); }
+#k .rank-name, #k .dk-pname { font-size: 17px; font-weight: 700; color: var(--ds-ink); }
 #k .rank-tag { font-size: 13px; color: var(--ds-ink-2); }
-#k .rank.me { background: var(--ds-s3); }
+#k .rank.me, #k .dk-place.me { background: var(--ds-s3); }
 #k .rank.first { background: var(--ds-ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
 #k .rank.first b, #k .rank.first .rank-name { color: var(--ds-on-light); }
 #k .rank.first .rank-tag { color: #55535f; font-weight: 600; }
 #k .rank.last { box-shadow: inset 0 0 0 1px rgba(255, 77, 94, .4); }
-#k .rank.last b, #k .rank.last .rank-tag, #k .rank-sub { color: #ff8f9a; }
+#k .rank.last b, #k .rank.last .rank-tag, #k .rank-sub, #k .dk-hero .dk-tl { color: #ff8f9a; }
 #k :is(.over-box, .won-box) .wall { padding: 12px 14px; border-radius: var(--ds-r-m); background: var(--ds-s0); box-shadow: inset 0 0 0 1px var(--ds-line); }
 #k :is(.over-box, .won-box) .wall-title { color: var(--ds-ink-3); font-size: 12px; }
-#k :is(.over-box, .won-box) .wall-row .tally { color: var(--ds-acc); }
-#k :is(.over-box, .won-box) .tally { color: var(--ds-ink-2); }
+#k :is(.over-box, .won-box) .wall-row .tally, #k .nr-hero .dk-tl, #k .dk-place.first .dk-pn { color: var(--ds-acc); }
 #k .over-btns { gap: 12px; }
-#k .over-box .emo-btn { color: var(--ds-ink); background: var(--ds-s2); box-shadow: inset 0 0 0 1px var(--ds-line), 0 4px 0 #050507; }
-#k .over-box .wait { color: var(--ds-ink-2); }
+#k .over-box .emo-btn { background: var(--ds-s2); box-shadow: inset 0 0 0 1px var(--ds-line), 0 4px 0 #050507; }
 /* Durak und Naurang: Kopf mit Stempel, Plätze */
 #k .dk-hero { padding: 10px 12px 10px 8px; border-radius: var(--ds-r-m); background: rgba(255, 77, 94, .12); box-shadow: inset 0 0 0 1px rgba(255, 77, 94, .42); }
-#k .dk-hstamp { border-color: var(--ds-bad); color: var(--ds-bad); font-weight: 800; letter-spacing: .06em; border-radius: 10px; }
+#k .dk-hstamp { border-color: var(--ds-bad); color: var(--ds-bad); font-weight: 800; border-radius: 10px; }
 #k .dk-hero.draw { background: var(--ds-s2); box-shadow: inset 0 0 0 1px var(--ds-line); }
 #k .dk-hero.draw .dk-hstamp { color: var(--ds-ink-2); border-color: var(--ds-ink-3); }
 #k .dk-hav, #k .dk-pav { background: linear-gradient(160deg, hsl(var(--av-h, 30), 74%, 60%), hsl(calc(var(--av-h, 30) + 28), 68%, 42%)); }
 #k .dk-hav { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 0 0 2.5px var(--ds-bad); }
-#k .dk-hname { font-size: 24px; font-weight: 800; letter-spacing: -.02em; color: var(--ds-ink); }
-#k .dk-hero .dk-tl { color: #ff8f9a; }
+#k .dk-hname { font-size: 24px; font-weight: 800; color: var(--ds-ink); }
 #k .nr-hero { background: rgba(var(--ds-acc-rgb), .12); box-shadow: inset 0 0 0 1px rgba(var(--ds-acc-rgb), .5); }
 #k .nr-hero .dk-hav { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 0 0 2.5px var(--ds-acc); }
 #k .nr-hstamp { border-color: var(--ds-acc); color: var(--ds-acc); }
-#k .nr-hero .dk-tl { color: var(--ds-acc); }
 #k .nr-grip::before { background: var(--ds-s3); }
 #k .dk-place { min-height: 46px; padding: 4px 12px; border-radius: var(--ds-r-m); background: var(--ds-s2); }
-#k .dk-place.me { background: var(--ds-s3); box-shadow: none; }
 #k .dk-pn { font-size: 18px; color: var(--ds-ink-3); }
-#k .dk-place.first .dk-pn { color: var(--ds-acc); }
-#k .dk-pname { font-size: 17px; font-weight: 700; color: var(--ds-ink); }
-#k .dk-tl { color: var(--ds-ink-2); }
-#k .dk-streak { color: var(--ds-ink-2); }
+#k .dk-tl, #k .dk-streak, #k .lobby-look, #k .prow .psub, #k :is(.over-box, .won-box) .tally { color: var(--ds-ink-2); }
 /* Naurang-Endkarte ist nur eine Vorschau (200 pt hoch): enger, damit die Knöpfe sichtbar bleiben */
 #k .over-box.nr-obox { gap: 8px; padding: 4px 14px max(10px, var(--sab)); }
 #k .nr-obox .nr-hero { padding: 6px 10px 6px 6px; }
-#k .nr-obox .over-btns .btn, #k .dk-obox .over-btns .btn { min-height: 48px; }
 #k .nr-obox .over-btns { margin-bottom: 4px; }
 
 /* ====================================================================
@@ -378,27 +353,23 @@
    Meldungen), spricht die Markensprache: feste dunkle Schilder, Display-Schrift, Glut für „du bist dran“.
    Nur Farben, Schrift und Flächen; Größen und Anordnung regelt layout.css.
    ==================================================================== */
-#k #durak { --ds-acc-rgb: var(--ds-durak); --ds-acc: rgb(var(--ds-durak)); }
-#k #naurang { --ds-acc-rgb: var(--ds-naurang); --ds-acc: rgb(var(--ds-naurang)); --ds-on-acc: #02201c; }
+#k #durak, #k body[data-game="durak"] :is(.over-box, .won-box) { --ds-acc-rgb: var(--ds-durak); --ds-acc: rgb(var(--ds-durak)); }
+#k #naurang, #k body[data-game="naurang"] :is(.over-box, .won-box) { --ds-acc-rgb: var(--ds-naurang); --ds-acc: rgb(var(--ds-naurang)); --ds-on-acc: #02201c; }
 #k .g-top, #k #swap .topbar, #k .actions, #k #swap .foot, #k .dk-band, #k .nr-miss, #k .g-toast, #k .req-row, #k .emo-btn,
 #k .done-panel, #k .give-up, #k .hand-info, #k #swap .chips {
   color-scheme: dark;
-  --ink: var(--ds-ink); --mute: var(--ds-ink-2); --gold: var(--ds-ink); --acc: var(--ds-acc-rgb); --on-acc: var(--ds-on-acc);
+  --ink: var(--ds-ink); --mute: var(--ds-ink-2); --gold: var(--ds-ink); --acc: var(--ds-acc-rgb);
   --dk: 14, 14, 19; --panel: rgba(14, 14, 19, .88); --panel-2: var(--ds-s1); --line: var(--ds-line-2);
   --hi: var(--ds-acc); --hi-c: var(--ds-acc-rgb); --on-hi: var(--ds-on-acc); --ok: var(--ds-ok); --bad: var(--ds-bad);
-  --r-panel: var(--ds-r-l); --r-in: var(--ds-r-m); --r-chip: var(--ds-r-pill); --pill-r: var(--ds-r-pill); --btn-r: var(--ds-r-m);
+  --r-panel: var(--ds-r-l); --r-chip: var(--ds-r-pill); --btn-r: var(--ds-r-m);
   --f-head: var(--ds-f-display); --f-word: var(--ds-f-display); --f-num: var(--ds-f-display); --f-ui: var(--ds-f-display);
-}
-#k :is(.g-top, #swap) :is(.tbar, .tb-title, .tb-side, .tsec), #k .chip, #k .chip small, #k .g-toast span, #k .actions .act-hint, #k .actions .btn, #k #swap .foot .btn,
-#k .dk-tag, #k .nr-miss span, #k .opp-name, #k .done-title, #k .pchip, #k .sw-clock, #k .give-up, #k .hand-info, #k .tinfo {
-  font-family: var(--ds-f-display); text-transform: none; font-variant-caps: normal; letter-spacing: 0; text-shadow: none;
 }
 /* Kopfleiste */
 #k :is(.g-top, #swap .topbar) .icon-btn { width: 40px; height: 40px; border-radius: 50%; color: var(--ds-ink); background: rgba(14, 14, 19, .88); box-shadow: inset 0 0 0 1px var(--ds-line-2); }
 #k :is(.g-top, #swap .topbar) .icon-btn svg { width: 20px; height: 20px; }
 #k :is(.g-top, #swap .topbar) .icon-btn:active { background: var(--ds-s3); }
 #k .g-top .tbar { border-radius: var(--ds-r-pill); font-size: 15px; font-weight: 700; color: var(--ds-ink); background: rgba(14, 14, 19, .88); box-shadow: inset 0 0 0 1px var(--ds-line-2); }
-#k .g-top .tbar #turnText, #k .g-top .tbar span { text-shadow: none; }
+#k .g-top .tbar span { text-shadow: none; }
 #k .g-top .tbar.me { font-size: 16px; color: var(--ds-on-acc); background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 60%), var(--ds-acc); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 0 3px rgba(var(--ds-acc-rgb), .25), 0 6px 20px rgba(var(--ds-acc-rgb), .4); }
 #k .dk-top .tbar.me.def { color: #04203a; background: linear-gradient(180deg, rgba(255, 255, 255, .25), rgba(255, 255, 255, 0) 60%), var(--def); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 0 3px rgba(79, 179, 255, .25), 0 6px 20px rgba(79, 179, 255, .4); }
 #k .g-top .tsec { font-weight: 800; font-variant-numeric: lining-nums tabular-nums; opacity: .8; }
@@ -406,13 +377,11 @@
 #k .g-top .tbar.low .tfill { background: var(--ds-bad); opacity: 1; }
 #k .g-top .tbar.me.low .tsec { color: #5c0710; }
 #k .g-top .tbar.me.low .tfill { background: #5c0710; }
-#k #swap .tb-title { font-size: 20px; font-weight: 800; letter-spacing: -.01em; color: var(--ds-ink); }
 /* Raumcode: kleines dunkles Schild in allen Designs */
-#k #gCode, #k #dkCode, #k #nrCode { width: auto; min-width: 0; margin-right: 4px; padding: 5px 10px; text-align: center; line-height: 1.1; font-size: 12px; font-weight: 700; letter-spacing: .06em; color: var(--ds-ink-2); background: rgba(14, 14, 19, .88); border-radius: var(--ds-r-pill); box-shadow: inset 0 0 0 1px var(--ds-line-2); }
-#k #gCode::before { content: none; }
+#k #gCode, #k #dkCode, #k #nrCode { width: auto; min-width: 0; margin-right: 4px; padding: 5px 10px; text-align: center; line-height: 1.1; font-size: 12px; font-weight: 700; color: var(--ds-ink-2); background: rgba(14, 14, 19, .88); border-radius: var(--ds-r-pill); box-shadow: inset 0 0 0 1px var(--ds-line-2); }
 /* Schilder auf dem Tisch */
 #k .chip { padding: 7px 16px; border-radius: var(--ds-r-pill); font-weight: 700; color: var(--ds-ink); background: rgba(14, 14, 19, .88); box-shadow: inset 0 0 0 1px var(--ds-line-2), 0 6px 18px rgba(0, 0, 0, .35); }
-#k .chip small { color: var(--ds-ink-2); opacity: 1; font-weight: 500; }
+#k .chip small { color: var(--ds-ink-2); font-weight: 500; }
 #k .chip.warn { color: #fff; background: var(--ds-bad); box-shadow: 0 6px 18px rgba(255, 77, 94, .4); }
 #k .tinfo:not(:empty) { align-self: center; padding: 2px 10px; border-radius: var(--ds-r-pill); font-size: 12px; font-weight: 600; color: var(--ds-ink-2); background: rgba(14, 14, 19, .7); }
 #k .g-toast span { padding: 12px 22px; border-radius: var(--ds-r-l); font-weight: 800; letter-spacing: -.01em; color: var(--ds-ink); background: var(--ds-s1); box-shadow: inset 0 0 0 1px var(--ds-line-2), 0 0 0 3px rgba(var(--ds-acc-rgb), .28), 0 16px 40px rgba(0, 0, 0, .6); }
@@ -423,10 +392,9 @@
 #k .emo-btn.on { color: var(--ds-on-light); background: var(--ds-ink); box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
 #k .give-up { border-radius: var(--ds-r-m); color: var(--ds-ink-2); background: rgba(14, 14, 19, .88); box-shadow: inset 0 0 0 1px var(--ds-line-2); }
 #k .hand-info { border-radius: var(--ds-r-s); color: var(--ds-ink-2); background: rgba(14, 14, 19, .8); }
-#k .opp-name { font-weight: 700; }
+#k .opp-name, #k .dk-tag, #k .nr-miss span { font-weight: 700; }
 /* Knöpfe unter der Hand und in der Tauschphase */
-#k .actions .btn, #k #swap .foot .btn, #k .done-panel .btn {
-  border: 0; border-radius: var(--ds-r-m); font-size: 17px; font-weight: 700; color: var(--ds-on-acc);
+#k .actions .btn, #k #swap .foot .btn, #k .done-panel .btn { border-radius: var(--ds-r-m); font-size: 17px; font-weight: 700; color: var(--ds-on-acc);
   background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 55%), var(--ds-acc);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 3px 0 color-mix(in srgb, var(--ds-acc) 58%, #000), 0 10px 26px rgba(var(--ds-acc-rgb), .35);
   filter: none; transition: transform var(--ds-t-fast) var(--ds-ease-out), box-shadow var(--ds-t-fast) var(--ds-ease-out);
@@ -441,12 +409,10 @@
 #k .actions .act-hint.strong:not(:empty) { font-size: 15px; font-weight: 700; color: var(--ds-ink); }
 #k .done-title { font-size: 24px; font-weight: 800; letter-spacing: -.02em; color: var(--ds-ink); text-shadow: 0 2px 10px rgba(0, 0, 0, .6); }
 /* Rollen-Schild über der Hand (Durak, Naurang): Bedeutungsfarben bleiben, Schrift und Form sind Marke */
-#k .dk-tag { font-weight: 700; }
-#k .dk-band.lost .dk-tag, #k .nr-band.win .dk-tag { font-weight: 800; letter-spacing: .04em; text-transform: none; }
+#k .dk-band.lost .dk-tag, #k .nr-band.win .dk-tag { font-weight: 800; letter-spacing: .04em; }
 #k .nr-band.on .dk-tag, #k .nr-band.win .dk-tag, #k .nr-band.away .dk-tag, #k .nr-miss.one span { color: var(--ds-on-acc); }
-#k .nr-miss span { font-weight: 700; }
 /* Tauschphase: wer bereit ist */
 #k #swap .pchip { color: var(--ds-ink-2); background: rgba(14, 14, 19, .88); box-shadow: inset 0 0 0 1px var(--ds-line-2); font-weight: 600; }
 #k #swap .pchip.ok { color: #04261a; background: var(--ds-ok); box-shadow: none; }
 #k #swap .pchip.ok svg { color: #04261a; }
-#k #swap .tb-title { flex: 0 1 auto; margin: 0 auto; padding: 7px 18px; border-radius: var(--ds-r-pill); font-size: 17px; background: rgba(14, 14, 19, .88); box-shadow: inset 0 0 0 1px var(--ds-line-2); }
+#k #swap .tb-title { flex: 0 1 auto; margin: 0 auto; padding: 7px 18px; border-radius: var(--ds-r-pill); font-size: 17px; font-weight: 800; letter-spacing: -.01em; color: var(--ds-ink); background: rgba(14, 14, 19, .88); box-shadow: inset 0 0 0 1px var(--ds-line-2); }

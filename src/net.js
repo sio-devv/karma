@@ -15,10 +15,10 @@
  *   onStatus(online)        wird vom Transport aufgerufen, wenn sich die Verbindung ändert
  */
 (function (root, factory) {
-  var api = factory(root);
+  var api = factory(root, root.KarmaCards || require('./cards.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.KarmaNet = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, KC) {
   'use strict';
 
   var CODE_ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -28,13 +28,14 @@
   var BOT_NAMES = ['Bot Ada', 'Bot Ben', 'Bot Cleo', 'Bot Dino', 'Bot Elli', 'Bot Finn', 'Bot Gina', 'Bot Hugo', 'Bot Ida', 'Bot Jo', 'Bot Kim'];
   var MAX_PLAYERS = 12;
   var AI_LEVELS = ['schwach', 'mittel', 'stark'];   // Stärke der Bots (src/bots.js), wählt der Host
-  var AI_DEFAULT = 'mittel';
-  function aiOf(x) { return AI_LEVELS.indexOf(x) >= 0 ? x : AI_DEFAULT; }
-  var TURN_SECS = [20, 30, 50];       // Zugzeit, die der Host wählen kann
-  var DECK_OPTS = ['auto', 1, 1.5, 2];
-  /* Spiele im Raum: Höchstzahl Spieler, Deck-Wahl des Hosts und wer anfangen kann ("Wer fängt an?", der erste Eintrag
-   * ist die Vorgabe des Spiels). Die Vorgabe ist KARMA – alte Hosts schicken kein Spiel mit.
-   *  turns:   Zugzeiten, die der Host wählen kann; turn = Vorgabe in s je Zug
+  /* x, wenn es in der Liste steht, sonst `other` */
+  function oneOf(list, x, other) { return list.indexOf(x) >= 0 ? x : other; }
+  function aiOf(x) { return oneOf(AI_LEVELS, x, 'mittel'); }
+  var TURN_SECS = [20, 30, 50];       // Zugzeit in s, die der Host wählen kann (ohne Wahl gilt T.turn)
+  /* Spiele im Raum: Höchstzahl Spieler, Deck-Wahl des Hosts (decksNow: was dann gelten kann) und wer anfangen kann
+   * ("Wer fängt an?", der erste Eintrag ist die Vorgabe des Spiels). Die Vorgabe ist KARMA – alte Hosts schicken kein
+   * Spiel mit.
+   *  turns:   Zugzeiten, die der Host wählen kann
    *  loser:   das Spiel hat einen Verlierer, der gezählt und markiert wird (Strichliste = Niederlagen, room.lastDurak:
    *           Mütze/Teeglas bei Durak, Verlaufsstreifen der letzten Verlierer)
    *  winMark: der Sieger wird markiert (Naurang: Rosette, room.lastWin, Verlaufsstreifen der letzten Sieger)
@@ -44,15 +45,11 @@
    *  swap:    Tauschphase vor der Runde (nur KARMA: holdStart); early: Revanche schon, wenn der Sieger feststeht
    *  elf:     Schalter „elfte Karte“ (Naurang): der Startspieler bekommt eine Karte mehr und legt zuerst ab */
   var GAMES = {
-    karma: { max: 12, decks: DECK_OPTS, start: ['loser', 'after', 'random', 'set'], turns: TURN_SECS, turn: 50, swap: true, early: true },
-    durak: { max: 8, decks: ['auto', 36, 52], start: ['loser', 'after', 'random', 'set', 'trump'], turns: TURN_SECS, turn: 50, loser: true, noLoser: 'trump', after1: true },
-    naurang: { max: 3, decks: ['auto'], start: ['after', 'random', 'set'], turns: TURN_SECS, turn: 50, winMark: true, rotate: true, elf: true }
+    karma: { max: 12, decks: ['auto', 1, 1.5, 2], decksNow: [1, 1.5, 2], start: ['loser', 'after', 'random', 'set'], turns: TURN_SECS, swap: true, early: true },
+    durak: { max: 8, decks: ['auto', 36, 52], decksNow: [36, 52], start: ['loser', 'after', 'random', 'set', 'trump'], turns: TURN_SECS, loser: true, noLoser: 'trump', after1: true },
+    naurang: { max: 3, decks: ['auto'], decksNow: [1], start: ['after', 'random', 'set'], turns: TURN_SECS, winMark: true, rotate: true, elf: true }
   };
-  var DECKS_NOW = { karma: [1, 1.5, 2], durak: [36, 52], naurang: [1] };
-  /* Fertig-Uhr: Steht ein Naurang-Spieler im Schritt 'finish', drückt die Automatik nach T.finish. */
-  var TALLY = ['wins', 'durak', 'loss'];
-  /* Höchstzahl Spieler je Spiel */
-  function maxOf(game) { return GAMES[game].max; }
+  var TALLY = ['wins', 'durak', 'loss'];   // 'loss' schicken nur ältere Hosts
   /* Emoji-Reaktionen (DESIGN.md 7): sechs feste, kein Freitext. Index = k in {t:'emo', k, to}. */
   var EMOJI = ['\uD83D\uDE02', '\uD83D\uDC4F', '\uD83D\uDD25', '\uD83D\uDE31', '\uD83D\uDC22', '\uD83C\uDF75'];
   var AGAIN_SOLO = 450;   // Revanche allein unter Bots: kurzer Takt statt Countdown
@@ -66,27 +63,17 @@
   }
   function gameOf(x) { return typeof x === 'string' && Object.prototype.hasOwnProperty.call(GAMES, x) ? x : 'karma'; }
   /* Regelkern je Spiel – erst bei Bedarf nachschlagen: DurakEngine & Co. können nach net.js geladen werden oder fehlen. */
-  var ENGINES = {};
   var ENGINE_NAME = { karma: 'KarmaEngine', durak: 'DurakEngine', naurang: 'NaurangEngine' };
-  function engineOf(game) {
-    if (ENGINES[game]) return ENGINES[game];
-    return ENGINE_NAME[game] ? root[ENGINE_NAME[game]] || null : null;
-  }
   /* Takt der Bots (ms bis zur nächsten Bot-Aktion nach dem Ereignis ev). Alle Werte skalieren mit T.bot (Vorgabe 900 ms).
    *  KARMA/Durak: T.bot, nach Joker, Konter, Aufnehmen, Schieben und Bito 1,7-fach (die Meldung soll lesbar bleiben).
    *  Naurang: Menschen-Tempo – Holen → Ablegen T.bot, neuer Zug 1,2-fach, Hand komplett → „Fertig“ 1,6-fach,
    *           nach dem Austeilen 1,9-fach (die Hand sortiert sich erst). */
   var SLOW_EV = ['pickup', 'flipfail', 'take', 'took', 'transfer', 'bita'];
   function botDelay(game, ev) {
-    var t = ev && ev.t;
-    if (game === 'naurang') {
-      if (t === 'deal') return Math.round(T.bot * 1.9);
-      if (t === 'discard') return Math.round(T.bot * (ev.complete ? 1.6 : 1.2));
-      return T.bot;
-    }
-    var fx = ev && ev.fx;
-    var slow = ev && (SLOW_EV.indexOf(t) >= 0 || (fx && (fx.indexOf('joker') >= 0 || fx.indexOf('counter') >= 0)));
-    return slow ? Math.round(T.bot * 1.7) : T.bot;
+    var t = ev && ev.t, fx = ev && ev.fx || [], f = 1;
+    if (game === 'naurang') f = t === 'deal' ? 1.9 : t !== 'discard' ? 1 : ev.complete ? 1.6 : 1.2;
+    else if (SLOW_EV.indexOf(t) >= 0 || fx.indexOf('joker') >= 0 || fx.indexOf('counter') >= 0) f = 1.7;
+    return Math.round(T.bot * f);
   }
   /* Zeiten in ms – in Tests überschreibbar */
   var T = { tick: 400, ping: 3000, hostDead: 10000, playerDead: 10000, resend: 1200, hello: 1500, joinTimeout: 9000, bot: 900, sweep: 2000,
@@ -101,22 +88,28 @@
     dirGone: 11000, // Aushang: so lange ohne Meldung, dann gilt ein Raum als geschlossen
     dirWait: 2500 };// Aushang: so lange nach dem Verbinden gilt die Liste noch als „wird gesucht“
 
+  function randomBytes(n) { return crypto.getRandomValues(new Uint8Array(n)); }
   function randId(len, alpha) {
     alpha = alpha || ID_ALPHA;
-    var out = '', c = typeof crypto !== 'undefined' && crypto.getRandomValues ? crypto : null;
-    var buf = new Uint8Array(len);
-    if (c) c.getRandomValues(buf); else for (var i = 0; i < len; i++) buf[i] = Math.floor(Math.random() * 256);
-    for (var j = 0; j < len; j++) out += alpha.charAt(buf[j] % alpha.length);
-    return out;
+    return Array.from(randomBytes(len), function (b) { return alpha.charAt(b % alpha.length); }).join('');
   }
   function normalizeCode(str) {
-    var s = String(str || '').toUpperCase(), out = '';
-    for (var i = 0; i < s.length; i++) if (CODE_ALPHA.indexOf(s.charAt(i)) >= 0) out += s.charAt(i);
-    return out.slice(0, 5);
+    return String(str || '').toUpperCase().replace(new RegExp('[^' + CODE_ALPHA + ']', 'g'), '').slice(0, 5);
   }
   function cleanName(n) {
     n = (typeof n === 'string' || typeof n === 'number' ? String(n) : '').replace(/\s+/g, ' ').trim().slice(0, 14);
     return n || 'Spieler';
+  }
+
+  /* Rückruf der Oberfläche: Fehler dort dürfen die Raum-Logik nicht anhalten */
+  function safeCall(fn, a, b) {
+    try { fn(a, b); } catch (e) { console.error(e); }
+  }
+  /* Verbindung schließen, ohne noch etwas zu melden. delay (ms): kurz offen lassen, damit ein Abschied noch rausgeht */
+  function closeTransport(t, delay) {
+    t.onMessage = null; t.onStatus = null;
+    function close() { try { t.close(); } catch (e) {} }
+    if (delay) setTimeout(close, delay); else close();
   }
 
   var transports = {};
@@ -186,33 +179,32 @@
     });
   });
   /* Kennt das Spiel das Design (heute: jedes bekannte)? Sonst gilt die Vorgabe des Spiels. kind = 'table' | 'cards' */
-  function designFor(game, kind, name) {
-    var list = DESIGNS[gameOf(game)][kind];
-    return list.indexOf(name) >= 0 ? name : list[0];
-  }
+  function designFor(game, kind, name) { return oneOf(DESIGN_ALL[kind], name, DESIGNS[game][kind][0]); }
   var START_NOW = ['', 'loser', 'after', 'set', 'random', 'trump'];
-  function seatOr(x, max) { return typeof x === 'number' && x % 1 === 0 && x >= 0 && x < max ? x : -1; }
+  function seatOr(x, max) { return KC.isIndex(x, max) ? x : -1; }
+  /* Gemeldete Höchstzahl Spieler: 2 bis G.max, sonst G.max */
+  function maxOr(x, G) { return KC.isIndex(x, G.max + 1) && x >= 2 ? x : G.max; }
   /* Was vom Host kommt, wird nur in bekannter Form übernommen. */
   function cleanRoom(r) {
     if (!r || typeof r !== 'object') return null;
-    var game = gameOf(r.game), G = GAMES[game], now = DECKS_NOW[game], ss = r.startSeat, mx = r.max;
+    var game = gameOf(r.game), G = GAMES[game];
     return {
       game: game,
-      table: DESIGN_ALL.table.indexOf(r.table) >= 0 ? r.table : DESIGNS[game].table[0],
-      cards: DESIGN_ALL.cards.indexOf(r.cards) >= 0 ? r.cards : DESIGNS[game].cards[0],
+      table: designFor(game, 'table', r.table),
+      cards: designFor(game, 'cards', r.cards),
       wins: Array.isArray(r.wins) ? r.wins.slice(0, MAX_PLAYERS).map(function (n) { return typeof n === 'number' && n > 0 ? Math.min(999, n | 0) : 0; }) : [],
-      tallyKind: TALLY.indexOf(r.tallyKind) >= 0 ? r.tallyKind : 'wins',
-      decks: G.decks.indexOf(r.decks) >= 0 ? r.decks : 'auto',
-      decksNow: now.indexOf(r.decksNow) >= 0 ? r.decksNow : now[0],
-      start: G.start.indexOf(r.start) >= 0 ? r.start : G.start[0],
-      startSeat: typeof ss === 'number' && ss % 1 === 0 && ss >= 0 && ss < G.max ? ss : -1,
-      startNow: START_NOW.indexOf(r.startNow) >= 0 ? r.startNow : '',
+      tallyKind: oneOf(TALLY, r.tallyKind, 'wins'),
+      decks: oneOf(G.decks, r.decks, 'auto'),
+      decksNow: oneOf(G.decksNow, r.decksNow, G.decksNow[0]),
+      start: oneOf(G.start, r.start, G.start[0]),
+      startSeat: seatOr(r.startSeat, G.max),
+      startNow: oneOf(START_NOW, r.startNow, ''),
       elf: r.elf !== false,
-      ai: AI_LEVELS.indexOf(r.ai) >= 0 ? r.ai : 'schwach',   // ältere Hosts kennen nur den einfachen Bot
-      max: typeof mx === 'number' && mx % 1 === 0 && mx >= 2 && mx <= G.max ? mx : G.max,
+      ai: oneOf(AI_LEVELS, r.ai, 'schwach'),   // ältere Hosts kennen nur den einfachen Bot
+      max: maxOr(r.max, G),
       mix: r.mix !== false,
       joinIn: r.joinIn === true,
-      turn: typeof r.turn === 'number' && r.turn >= 0 && r.turn <= 600 ? r.turn : G.turn,
+      turn: typeof r.turn === 'number' && r.turn >= 0 && r.turn <= 600 ? r.turn : 50,
       lastDurak: seatOr(r.lastDurak, G.max),
       lastWin: seatOr(r.lastWin, G.max),
       history: Array.isArray(r.history) ? r.history.slice(-HISTORY).map(function (x) { return seatOr(x, G.max); }) : [],
@@ -225,27 +217,17 @@
    * umgekehrte Richtung, ab fünf geht es meist ganz ohne alte Nachbarn. Sitz 0 bleibt, wo er ist (der Kreis
    * wird nur gedreht) – am Tisch zählt allein, wer neben wem sitzt. */
   function mixOrder(ids, rand) {
-    var n = ids.length, i, k;
+    var n = ids.length, next = {}, prev = {}, best = null, bestSc = Infinity;
     if (n < 3) return ids.slice();
-    rand = rand || Math.random;
-    var next = {}, prev = {};
-    for (i = 0; i < n; i++) { next[ids[i]] = ids[(i + 1) % n]; prev[ids[i]] = ids[(i + n - 1) % n]; }
+    ids.forEach(function (id, i) { next[id] = ids[(i + 1) % n]; prev[id] = ids[(i + n - 1) % n]; });
     function score(a) {
-      var sc = 0;
-      for (var j = 0; j < n; j++) {
-        var nx = a[(j + 1) % n];
-        if (next[a[j]] === nx) sc += 2; else if (prev[a[j]] === nx) sc += 1;
-      }
-      return sc;
+      return a.reduce(function (sc, id, i) {
+        var nx = a[(i + 1) % n];
+        return sc + (next[id] === nx ? 2 : prev[id] === nx ? 1 : 0);
+      }, 0);
     }
-    var best = null, bestSc = Infinity;
-    for (k = 0; k < 400 && bestSc > 0; k++) {
-      var a = ids.slice(1);
-      for (i = a.length - 1; i > 0; i--) {
-        var r = rand(), j = r >= 0 && r < 1 ? Math.floor(r * (i + 1)) : 0, t = a[i]; a[i] = a[j]; a[j] = t;
-      }
-      a.unshift(ids[0]);
-      var sc = score(a);
+    for (var k = 0; k < 400 && bestSc > 0; k++) {
+      var a = [ids[0]].concat(KC.shuffle(ids.slice(1), rand)), sc = score(a);
       if (sc < bestSc) { best = a; bestSc = sc; }
     }
     return best;
@@ -263,10 +245,9 @@
     var code = normalizeCode(m.code), n = m.n | 0, game = gameOf(m.game);
     if (code.length !== 5 || code !== m.code) return null;
     if (m.gone) return { code: code, gone: true };
-    var G = GAMES[game], max = typeof m.max === 'number' && m.max % 1 === 0 && m.max >= 2 && m.max <= G.max ? m.max : G.max;
+    var max = maxOr(m.max, GAMES[game]);
     if (n < 1 || n > max) return null;
-    var e = { code: code, host: cleanName(m.host), n: n, max: max, state: m.st === 'game' ? 'game' : 'lobby', game: game };
-    return e;
+    return { code: code, host: cleanName(m.host), n: n, max: max, state: m.st === 'game' ? 'game' : 'lobby', game: game };
   }
   /* opts: { transport: 'mqtt'|'bc'|'mem', onChange({searching, rooms: [{code, host, n, max, state, game}]}),
    *         seed: rooms einer früheren Liste (optional) }
@@ -280,7 +261,7 @@
     opts = opts || {};
     var make = transports[opts.transport || 'mqtt'], onChange = opts.onChange || function () {};
     if (!make) throw new Error('Unbekannter Transport: ' + opts.transport);
-    var tr = make(DIR_CODE, DIR_OPTS), rooms = {}, closed = false, since = 0, last = '', timer = null;
+    var tr = make(DIR_CODE, DIR_OPTS), rooms = {}, closed = false, since = 0, last = '';
     (opts.seed || []).forEach(function (r) {
       var e = r && cleanEntry({ code: r.code, host: r.host, n: r.n, st: r.state, game: r.game, max: r.max });
       if (e && !e.gone) rooms[e.code] = { e: e, seen: Date.now(), seed: true };
@@ -298,7 +279,7 @@
       var out = { searching: !since || (!list.length && now - since < T.dirWait), rooms: list }, key = JSON.stringify(out);
       if (key === last) return;
       last = key;
-      try { onChange(out); } catch (e) { if (typeof console !== 'undefined') console.error(e); }
+      safeCall(onChange, out);
     }
     tr.onMessage = function (ch, m) {
       var e = ch === 'r' ? cleanEntry(m) : null;
@@ -314,14 +295,13 @@
     };
     tr.subscribe('r');
     tr.start();
-    timer = setInterval(report, 1000);
+    var timer = setInterval(report, 1000);
     return {
       close: function () {
         if (closed) return;
         closed = true;
         clearInterval(timer);
-        tr.onMessage = null; tr.onStatus = null;
-        try { tr.close(); } catch (e) {}
+        closeTransport(tr);
       },
       kick: function () { if (!closed) { tr.kick(); tr.publish('q', { t: 'who' }); } }
     };
@@ -344,14 +324,15 @@
    *   conn: 'offline' | 'connecting' | 'online'     eigene Verbindung zum Relay
    *   hostOnline: bool                              Host antwortet (für den Host immer true)
    *   pending: Anzahl noch unbestätigter eigener Aktionen
-   *   lobby: { starter, players: [{name, bot, auto, online, left, old, idle}] }   old: Gerät kennt nicht alle Spiele (ältere App)
-   *          idle: abwesend – nach zwei Zügen in Folge mit Zeitablauf spielt ein Bot für ihn (nur wenn wahr gesetzt)   Sitzreihenfolge = Uhrzeigersinn; starter = Sitz, der die nächste Runde
-   *          beginnt (nach room.start), sonst -1 (wird ausgelost, Trumpf entscheidet oder steht erst nach dem Mischen der Plätze fest)
+   *   lobby: { starter, players: [{name, bot, auto, online, left, old, idle}] }   Sitzreihenfolge = Uhrzeigersinn
+   *          starter: Sitz, der die nächste Runde beginnt (nach room.start), sonst -1 (wird ausgelost, Trumpf entscheidet
+   *                   oder steht erst nach dem Mischen der Plätze fest)
+   *          old, idle (nur wenn wahr gesetzt): Gerät kennt nicht alle Spiele (ältere App) bzw. abwesend – nach zwei
+   *                   Zügen in Folge mit Zeitablauf spielt ein Bot für ihn
    *   view: viewFor(...) des Regelkerns (KarmaEngine bzw. DurakEngine) oder null (in der Lobby)
    *   room: { game: 'karma'|'durak'|'naurang' (welches Spiel der Raum spielt; wechseln nur in der Lobby),
    *           table, cards, wins: [Striche je Sitz],  Design (stellt der Host ein, gilt für alle) und Strichliste
-   *           tallyKind: 'wins' (KARMA, Naurang: Siege) | 'durak' (Durak: wie oft jemand Durak war) | 'loss' (frei: wie
-   *                      oft jemand Letzter war),
+   *           tallyKind: 'wins' (KARMA, Naurang: Siege) | 'durak' (Durak: wie oft jemand Durak war),
    *           decks: Wahl des Hosts – KARMA 'auto'|1|1.5|2, Durak 'auto'|36|52, Naurang immer 'auto' (1 Deck),
    *           decksNow: was gerade gilt bzw. bei dieser Spielerzahl gelten würde – Durak 36|52, sonst 1|1.5|2,
    *           elf: Naurang: der Startspieler bekommt eine Karte mehr (andere Spiele: true, ohne Bedeutung),
@@ -363,8 +344,8 @@
    *                     lobby.starter -1 mit startNow 'after' heißt: steht erst nach dem Mischen der Plätze fest,
    *           max: Höchstzahl Spieler (KARMA 12, Durak 8, Naurang 3),
    *           mix: bool (Plätze nach jeder Runde mischen), turn: Sekunden pro Zug (0 = kein Limit),
-   *           lastDurak: Spiele mit Verlierer (Durak): Sitz dessen, der zuletzt verloren hat (Mütze/Teeglas bzw.
-   *                      Drachen bleiben bis zum nächsten Verlierer), sonst -1,
+   *           lastDurak: Spiele mit Verlierer (Durak): Sitz dessen, der zuletzt verloren hat (Mütze/Teeglas
+   *                      bleiben bis zum nächsten Verlierer), sonst -1,
    *           lastWin: Naurang: Sitz des letzten Siegers (Rosette bis zum nächsten Sieger), sonst -1,
    *           history: Durak: die letzten 10 Verlierer, Naurang: die letzten 10 Sieger (Sitze, ältester zuerst;
    *                    -1 = hat den Raum verlassen), KARMA [],
@@ -378,30 +359,27 @@
    */
   function createSession(opts) {
     opts = opts || {};
-    /* Regelkern des laufenden Spiels; wechselt mit H.opts.game (siehe useGame). */
+    /* Regelkern eines Spiels, null wenn er fehlt. E = der des laufenden Spiels (siehe useGame) */
     function engineFor(game) {
-      var own = opts.engines && Object.prototype.hasOwnProperty.call(opts.engines, game) ? opts.engines[game] : null;
-      if (own) return own;
-      if (game === 'karma' && opts.engine) return opts.engine;
-      return engineOf(game);
+      return opts.engines && opts.engines[game] || game === 'karma' && opts.engine || root[ENGINE_NAME[game]] || null;
     }
     var E = engineFor('karma');
     var store = opts.storage || null;
     var kind = opts.transport || 'mqtt';
     var onUpdate = opts.onUpdate || function () {};
     var onEmo = opts.onEmo || function () {};
-    var announce = !!opts.announce;
     var dir = null, dirTimer = null, dirSoon = null, dirLast = '';   // Host: Verbindung zum Aushang
 
-    var role = null, tr = null, online = false, tickTimer = null, botTimer = null, closeTimer = null;
-    var clock = null, clockTimer = null;   // Host: laufendes Zeitlimit {key, base, swapEnd, end, total, kind: 'turn'|'swap'|'start'}
-    var H = null;   // Host:  {code, epoch, ver, players:[{pid,name,bot,local,auto,left,online,seen,ack}], kicked:[pid], game}
-    var C = null;   // Gast:  {code, pid, name, epoch, ver, got, seat, lobby, view, error, pending, seq, started, hostSeen, nextPing, nextHello, nextResend, hostOnline}
+    var tr = null, online = false, tickTimer = null, botTimer = null;
+    var clock = null, clockTimer = null;   // Host: laufendes Zeitlimit {key, base, swapEnd, end, total, kind: 'turn'|'rush'|'swap'|'start'|'again'}
+    /* H = Zustand als Host, C = als Gast; höchstens eins davon ist gesetzt */
+    var H = null;   // {code, epoch, ver, players:[{pid,name,bot,local,auto,left,online,seen,ack}], kicked:[pid], game}
+    var C = null;   // {code, pid, name, epoch, ver, got, seat, lobby, view, error, pending, seq, started, hostSeen, nextPing, nextHello, nextResend, hostOnline}
     var session = { snap: idleSnap() };
 
     function buildSnap() {
       var s = idleSnap();
-      if (role === 'host' && H) {
+      if (H) {
         s.stage = H.game ? 'game' : 'lobby';
         s.code = H.code; s.isHost = true; s.seat = 0;
         s.conn = online ? 'online' : 'connecting';
@@ -409,7 +387,7 @@
         s.lobby = lobbyInfo();
         s.view = H.game ? E.viewFor(H.game, 0) : null;
         s.room = roomInfo();
-      } else if (role === 'client' && C) {
+      } else if (C) {
         s.code = C.code; s.seat = C.seat;
         s.conn = online ? 'online' : 'connecting';
         s.error = C.error;
@@ -427,14 +405,14 @@
     }
     function emit() {
       session.snap = buildSnap();
-      try { onUpdate(session.snap); } catch (e) { if (typeof console !== 'undefined') console.error(e); }
+      safeCall(onUpdate, session.snap);
     }
 
     function save() {
       if (!store) return;
+      var now = Date.now();
       try {
-        if (role === 'host' && H) store.setItem(STORE_KEY, JSON.stringify({ role: 'host', at: Date.now(), H: H }));
-        else if (role === 'client' && C) store.setItem(STORE_KEY, JSON.stringify({ role: 'client', at: Date.now(), code: C.code, pid: C.pid, name: C.name }));
+        store.setItem(STORE_KEY, JSON.stringify(H ? { role: 'host', at: now, H: H } : { role: 'client', at: now, code: C.code, pid: C.pid, name: C.name }));
       } catch (e) { /* Speicher voll oder gesperrt: Spiel läuft trotzdem weiter */ }
     }
     /* Nur löschen, was zu dieser Sitzung gehört (ein zweiter Tab kann denselben Speicher nutzen). */
@@ -442,10 +420,7 @@
       if (!store) return;
       try {
         var cur = JSON.parse(store.getItem(STORE_KEY) || 'null');
-        var mine = !cur || !role ||
-          (role === 'host' && H && cur.role === 'host' && cur.H && cur.H.epoch === H.epoch) ||
-          (role === 'client' && C && cur.role === 'client' && cur.pid === C.pid);
-        if (mine) store.removeItem(STORE_KEY);
+        if (!cur || (H ? cur.H && cur.H.epoch === H.epoch : !C || cur.pid === C.pid)) store.removeItem(STORE_KEY);
       } catch (e) { try { store.removeItem(STORE_KEY); } catch (e2) {} }
     }
 
@@ -455,29 +430,25 @@
       online = false;
       tr = make(code);
       tr.onMessage = function (ch, m) {
-        try { onMsg(ch, m); } catch (e) { if (typeof console !== 'undefined') console.error('Karma: Nachricht verworfen', e); }
+        try { onMsg(ch, m); } catch (e) { console.error('Karma: Nachricht verworfen', e); }
       };
       tr.onStatus = function (on) {
-        on = !!on;
         if (on === online) return;
         online = on;
-        if (on && role === 'client' && C) { C.nextHello = 0; C.nextPing = 0; C.nextResend = 0; clientTick(); }
+        if (on && C) clientNow();
         // Was der Host offline verschickt hat, ging verloren: nach dem Wiederverbinden allen den Stand schicken.
-        if (on && role === 'host' && H) { for (var i = 0; i < H.players.length; i++) sendState(i); }
+        if (on && H) sendAll();
         emit();
       };
       tr.subscribe(chan);
       tr.start();
-      if (tickTimer) clearInterval(tickTimer);
-      tickTimer = setInterval(role === 'host' ? hostTick : clientTick, role === 'host' ? T.sweep : T.tick);
+      tickTimer = H ? setInterval(hostTick, T.sweep) : setInterval(clientTick, T.tick);
     }
     /* ---------- Host: Raum im Aushang melden ---------- */
     function dirEntry() {
-      var e = { code: H.code, host: H.players[0] ? H.players[0].name : '', n: H.players.filter(function (p) { return !p.left; }).length, st: H.game ? 'game' : 'lobby', game: gameId(), max: maxNow() };
-      return e;
+      return { code: H.code, host: H.players[0].name, n: present().length, st: H.game ? 'game' : 'lobby', game: gameId(), max: maxNow() };
     }
     function dirSend() {
-      if (!dir || role !== 'host' || !H) return;
       var e = dirEntry();
       dirLast = JSON.stringify(e);
       dir.publish('r', e);
@@ -488,7 +459,7 @@
       dirSoon = setTimeout(function () { dirSoon = null; dirSend(); }, 150);
     }
     function dirOpen() {
-      if (!announce || dir || !transports[kind]) return;
+      if (!opts.announce) return;
       dir = transports[kind](DIR_CODE, DIR_OPTS);
       dir.onMessage = function (ch) { if (ch === 'q') dirSendSoon(); };
       dir.onStatus = function (on) { if (on) dirSendSoon(); };
@@ -497,32 +468,34 @@
       dirTimer = setInterval(dirSend, T.dirBeat);
     }
     function dirClose(bye) {
-      if (dirTimer) { clearInterval(dirTimer); dirTimer = null; }
-      if (dirSoon) { clearTimeout(dirSoon); dirSoon = null; }
-      var old = dir;
+      clearInterval(dirTimer);
+      clearTimeout(dirSoon);
+      dirSoon = null;
+      if (!dir) return;
+      if (bye) dir.publish('r', { code: H.code, gone: true });
+      closeTransport(dir, bye ? 300 : 0);
       dir = null; dirLast = '';
-      if (!old) return;
-      old.onMessage = null; old.onStatus = null;
-      if (bye && H) {   // Abschied noch hinausschicken, dann schließen
-        old.publish('r', { code: H.code, gone: true });
-        setTimeout(function () { try { old.close(); } catch (e) {} }, 300);
-      } else { try { old.close(); } catch (e) {} }
     }
 
     function teardown() {
       dirClose(false);
-      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
-      if (botTimer) { clearTimeout(botTimer); botTimer = null; }
-      if (clockTimer) { clearTimeout(clockTimer); clockTimer = null; }
-      clock = null;
-      if (tr) { var old = tr; tr = null; old.onMessage = null; old.onStatus = null; try { old.close(); } catch (e) {} }
+      clearInterval(tickTimer);
+      clearTimeout(botTimer);
+      clearTimeout(clockTimer);
+      botTimer = clock = null;
+      if (tr) closeTransport(tr);
+      tr = null;
       online = false;
     }
 
     /* ---------- Host ---------- */
 
+    function opt(name) { return (H.opts || {})[name]; }   // Einstellung des Hosts (undefined: nichts gewählt)
+    function present() { return H.players.filter(function (p) { return !p.left; }); }
+    function isGuest(p) { return !p.bot && !p.local; }
+    function tell(pid, m) { if (tr) tr.publish('p/' + pid, m); }
     function lobbyInfo() {
-      var starter = -1;   // Sitz, der die nächste Runde beginnt (siehe resolveStart), sonst -1 = wird ausgelost / Trumpf / steht noch nicht fest
+      var starter = -1;
       if (!H.game) {
         var st = resolveStart(H.players);
         // „Sitz nach dem Verlierer“ steht erst fest, wenn die Plätze für die nächste Runde gemischt sind (reihum
@@ -532,99 +505,83 @@
       return {
         starter: starter,
         players: H.players.map(function (p) {
-          var o = { name: p.name, bot: !!p.bot, auto: !!p.auto, left: !!p.left, online: p.bot || p.local ? true : !!p.online };
+          var o = { name: p.name, bot: !!p.bot, auto: !!p.auto, left: !!p.left, online: !!(p.bot || p.local || p.online) };
           if (oldDevice(p)) o.old = true;
-          if (p.idle && IDLE_GAMES[gameId()]) o.idle = true;
+          if (p.idle) o.idle = true;
           return o;
         })
       };
     }
     /* Design und Strichliste: gehören zum Raum, nicht zur Runde. */
     function roomInfo() {
-      var d = H.design || {};
-      var o = H.opts || {};
-      var game = gameId(), G = GAMES[game], how = startOpt();
+      var d = H.design || {}, game = gameId(), G = GAMES[game], how = startOpt();
       return {
         game: game,
         table: designFor(game, 'table', d.table),
         cards: designFor(game, 'cards', d.cards),
         wins: H.players.map(function (p) { return p.wins | 0; }),
-        tallyKind: game === 'durak' ? 'durak' : G.loser ? 'loss' : 'wins',
-        decks: G.decks.indexOf(o.decks) >= 0 ? o.decks : 'auto',
-        decksNow: H.game ? (H.game.decks || DECKS_NOW[game][0]) : decksNow(H.players.length),
+        tallyKind: G.loser ? 'durak' : 'wins',
+        decks: decksOpt(),
+        decksNow: H.game ? H.game.decks || G.decksNow[0] : decksNow(H.players.length),   // KARMA-Stände ohne decks: ein Deck
         start: how,
-        startSeat: how === 'set' ? seatOfPid(H.players, o.startPid) : -1,
+        startSeat: how === 'set' ? seatOfPid(H.players, opt('startPid')) : -1,
         startNow: H.game ? '' : resolveStart(H.players).by,
         elf: elfOn(),
         ai: aiNow(),
         max: maxNow(),
         mix: mixOn(),
-        joinIn: game === 'durak' && !!o.joinIn,   // Durak „Mitangreifen“: alle dürfen sofort nachlegen
+        joinIn: game === 'durak' && !!opt('joinIn'),   // Durak „Mitangreifen“: alle dürfen sofort nachlegen
         turn: Math.round(turnMs() / 1000),
-        lastDurak: G.loser ? seatOfPid(H.players, H.durakPid) : -1,   // wer zuletzt verloren hat (Mütze, Drachen bis zum nächsten)
+        lastDurak: G.loser ? seatOfPid(H.players, H.durakPid) : -1,   // wer zuletzt verloren hat (Mütze/Teeglas bis zum nächsten)
         lastWin: G.winMark ? seatOfPid(H.players, H.winPid) : -1,     // Naurang: Rosette des letzten Siegers
         history: G.loser || G.winMark ? (H.history || []).map(function (pid) { return seatOfPid(H.players, pid); }) : [],
-        again: H.game && H.game.phase === 'over' ? H.players.map(function (p) { return againOf(p); }) : []
+        again: H.game && H.game.phase === 'over' ? H.players.map(againOf) : []
       };
     }
-    function mixOn() { var m = H.opts && H.opts.mix; return m == null ? !!T.mix : !!m; }
-    /* Werden die Plätze vor der nächsten Runde gemischt? (wie mixSeats, ohne zu mischen) */
-    function willMix() { return H.round > 0 && mixOn() && H.players.filter(function (p) { return !p.left; }).length >= 3; }
+    function mixOn() { var m = opt('mix'); return !!(m == null ? T.mix : m); }
+    /* Werden die Plätze vor der nächsten Runde gemischt? */
+    function willMix() { return H.round > 0 && mixOn() && present().length >= 3; }
     /* Welches Spiel der Raum spielt ('karma' | 'durak' | 'naurang'); ohne Wahl KARMA. */
-    function gameId() { return gameOf(H && H.opts && H.opts.game); }
-    /* Ein Mitspieler, dessen Gerät nicht alle Spiele kennt (ältere App, ohne hello.games: nur KARMA) */
+    function gameId() { return gameOf(opt('game')); }
+    /* Ein Mitspieler, dessen Gerät das Spiel `game` (ohne Angabe: irgendeins) nicht kennt – eine ältere App */
     function oldDevice(p, game) {
-      if (p.bot || p.local || p.left) return false;
-      var kn = Array.isArray(p.games) ? p.games : ['karma'];
-      if (game) return kn.indexOf(game) < 0;
-      return Object.keys(GAMES).some(function (g) { return kn.indexOf(g) < 0; });
+      var kn = knownGames(p);
+      return isGuest(p) && !p.left && (game ? [game] : Object.keys(GAMES)).some(function (g) { return kn.indexOf(g) < 0; });
     }
-    function aiNow() { return aiOf(H && H.opts && H.opts.ai); }
+    function aiNow() { return aiOf(opt('ai')); }
     /* Zug eines Bots (auch für Abwesende): in der Stärke, die der Host gewählt hat. Fehlt bots.js, spielt der einfache Bot. */
     function botMove(g, i) {
       var B = root.KarmaBots;
-      return B && typeof B.action === 'function' ? B.action(gameId(), E, g, i, aiNow()) : E.botAction(g, i);
+      return B ? B.action(gameId(), E, g, i, aiNow()) : E.botAction(g, i);
     }
-    function maxNow() { return maxOf(gameId()); }
+    function maxNow() { return GAMES[gameId()].max; }
     /* Naurang: bekommt der Startspieler eine Karte mehr? (Vorgabe ja; andere Spiele kennen den Schalter nicht) */
-    function elfOn() { return !(H && H.opts && H.opts.elf === false); }
+    function elfOn() { return opt('elf') !== false; }
     /* Regelkern passend zum Spiel des Raums einsetzen. Fehlt er (Durak & Co. nicht geladen), zurück zu KARMA. */
     function useGame() {
-      var e = engineFor(gameId());
-      if (!e && H) {
-        var was = gameId();
-        H.opts = Object.assign({}, H.opts, { game: 'karma', decks: 'auto' });
-        if (GAMES.karma.start.indexOf(H.opts.start) < 0 || H.opts.start === GAMES[was].start[0]) H.opts.start = 'loser';
-        if (!(H.opts.turn in { 20: 1, 30: 1, 50: 1 })) delete H.opts.turn;
-        H.game = null;
-        e = engineFor('karma');
-      }
-      E = e;
+      E = engineFor(gameId());
+      if (E) return;
+      var start = opt('start'), was = GAMES[gameId()].start[0];
+      H.opts = Object.assign({}, H.opts, { game: 'karma', decks: 'auto', start: start === was ? 'loser' : oneOf(GAMES.karma.start, start, 'loser') });
+      H.game = null;
+      E = engineFor('karma');
     }
+    function decksOpt() { return oneOf(GAMES[gameId()].decks, opt('decks'), 'auto'); }
     /* Das Deck für n Spieler: die Wahl des Hosts, wenn sie reicht – sonst das kleinste, das reicht. */
     function decksNow(n) {
-      var want = H.opts && H.opts.decks, game = gameId();
-      if (game !== 'karma') {
-        want = GAMES[game].decks.indexOf(want) > 0 ? want : 'auto';
-        /* Naurang spielt immer mit einem Deck */
-        if (typeof E.deckFor === 'function') return E.deckFor(Math.max(2, n), want);
-        if (game !== 'durak') return typeof want === 'number' ? want : 1;
-        return typeof want === 'number' && n * 6 <= want ? want : n <= 6 ? 36 : 52;
-      }
-      var need = E.decksFor(Math.max(2, n));
-      return typeof want === 'number' && want >= need ? want : need;
+      var want = decksOpt();
+      n = Math.max(2, n);
+      if (E.deckFor) return E.deckFor(n, want);
+      return want === 'auto' ? E.decksFor(n) : Math.max(want, E.decksFor(n));
     }
     /* „Wer fängt an?“ – Wahl des Hosts; ohne (gültige) Wahl die Vorgabe des Spiels (Verlierer, Naurang: reihum). */
     function startOpt() {
-      var s = H.opts && H.opts.start, G = GAMES[gameId()];
-      return G.start.indexOf(s) >= 0 ? s : G.start[0];
+      var list = GAMES[gameId()].start;
+      return oneOf(list, opt('start'), list[0]);
     }
-    function seatOfPid(ps, pid) {
-      if (!pid) return -1;
-      for (var i = 0; i < ps.length; i++) if (ps[i].pid === pid && !ps[i].left) return i;
-      return -1;
-    }
-    /* Startsitz für eine Runde mit der Sitzordnung ps: {seat (-1 = entscheidet der Regelkern), by}.
+    function seatOfPid(ps, pid) { return ps.findIndex(function (p) { return p.pid === pid && !p.left; }); }
+    /* Startsitz für eine Runde mit der Sitzordnung ps: {seat (-1 = entscheidet der Regelkern), by, from (Sitz, von dem
+     * aus gerechnet wurde)}.
      *  loser  – der Verlierer der letzten Runde (gemerkt über seine Spieler-ID)
      *  after  – der Sitz nach ihm (in der neuen Sitzordnung)
      *  set    – der Spieler, den der Host gewählt hat
@@ -634,32 +591,20 @@
      * Gibt es keinen Verlierer (erste Runde, Unentschieden, abgebrochen) oder ist der gewählte Spieler weg:
      * Durak geht nach Trumpf, die anderen losen aus. */
     function resolveStart(ps) {
-      var how = startOpt(), G = GAMES[gameId()], i;
-      if (how === 'set') {
-        i = seatOfPid(ps, H.opts && H.opts.startPid);
-        if (i >= 0) return { seat: i, by: 'set' };
-      } else if (how === 'after' && G.rotate) {
-        i = nextStarter(ps);
-        if (i >= 0) return { seat: i, by: 'after', rot: true };
-        return { seat: -1, by: 'random' };
-      } else if (how === 'loser' || how === 'after') {
-        i = seatOfPid(ps, H.loserPid);
-        if (i >= 0) return { seat: how === 'after' ? (i + 1) % ps.length : i, by: how, loser: i };
-      } else return { seat: -1, by: how };
-      return { seat: -1, by: G.noLoser || 'random' };
+      var how = startOpt(), G = GAMES[gameId()], rot = how === 'after' && G.rotate;
+      if (how === 'random' || how === 'trump') return { seat: -1, by: how };
+      var i = rot ? nextStarter(ps) : seatOfPid(ps, how === 'set' ? opt('startPid') : H.loserPid);
+      if (i < 0) return { seat: -1, by: G.noLoser || 'random' };
+      return { seat: how === 'after' && !rot ? (i + 1) % ps.length : i, by: how, from: i, rot: rot };
     }
     /* Reihum (Naurang): H.turnOrder = Spieler-IDs in Beitritts-Reihenfolge (Neue hinten, Gegangene fallen heraus, Mischen
      * ändert nichts); H.starterPid = wer die letzte Runde begonnen hat (auch ausgelost). Ist der letzte Starter gegangen,
      * bleibt seine ID in der Folge stehen, bis ein neuer beginnt – dann beginnt der nach ihm Beigetretene. */
     function syncOrder() {
-      var here = {}, o = [], i;
-      H.players.forEach(function (p) { if (!p.left) here[p.pid] = true; });
-      (Array.isArray(H.turnOrder) ? H.turnOrder : []).forEach(function (pid) {
-        if ((here[pid] || pid === H.starterPid) && o.indexOf(pid) < 0) o.push(pid);
-      });
-      for (i = 0; i < H.players.length; i++) if (here[H.players[i].pid] && o.indexOf(H.players[i].pid) < 0) o.push(H.players[i].pid);
-      H.turnOrder = o;
-      return o;
+      var here = present().map(function (p) { return p.pid; });
+      var order = (H.turnOrder || []).filter(function (pid) { return here.indexOf(pid) >= 0 || pid === H.starterPid; });
+      H.turnOrder = order.concat(here.filter(function (pid) { return order.indexOf(pid) < 0; }));
+      return H.turnOrder;
     }
     function nextStarter(ps) {
       if (!H.starterPid) return -1;
@@ -671,80 +616,55 @@
       }
       return -1;
     }
-    /* Zeit pro Zug: stellt der Host ein (GAMES[game].turns); ohne Wahl gilt T.turn (Vorgabe 50 s je
-     * Zug). T.turn = 0 schaltet das Limit ganz ab. */
+    /* Zeit pro Zug: stellt der Host ein (GAMES[game].turns); ohne Wahl gilt T.turn. T.turn = 0 schaltet das Limit ab. */
     function turnMs() {
-      var sec = H && H.opts && H.opts.turn, G = GAMES[gameId()];
-      if (!(T.turn > 0)) return T.turn;
-      if (G.turns.indexOf(sec) >= 0) return sec * 1000;
-      return Math.round(T.turn * G.turn / 50);
+      var sec = opt('turn');
+      return T.turn > 0 && GAMES[gameId()].turns.indexOf(sec) >= 0 ? sec * 1000 : T.turn;
     }
     /* Ein Strich pro Runde, sobald er feststeht: KARMA und Naurang für den Sieger (KARMA schon, während die anderen
      * weiterspielen), Spiele mit Verlierer (Durak) für den Verlierer, wenn die Partie vorbei ist (Unentschieden:
      * kein Strich). Sitze und H.players decken sich während einer Partie. */
     function countWin() {
       var g = H.game, G = GAMES[gameId()];
-      if (!g) return;
-      var seat = G.loser ? (g.phase === 'over' ? g.loser : null) : g.winner;
-      if (seat === null || seat === undefined || H.wonRound === (H.round || 0) || !H.players[seat]) return;
+      var p = g && H.players[G.loser ? (g.phase === 'over' ? g.loser : null) : g.winner];
+      if (!p || H.wonRound === (H.round || 0)) return;
       H.wonRound = H.round || 0;
-      H.players[seat].wins = (H.players[seat].wins | 0) + 1;
-      var pid = H.players[seat].pid;
-      if (G.loser) H.durakPid = pid;       // Strafe (Mütze, Teeglas) bleibt bis zum nächsten Verlierer
-      else if (G.winMark) H.winPid = pid;  // Naurang: Rosette bis zum nächsten Sieger
-      if (G.loser || G.winMark) H.history = (H.history || []).concat([pid]).slice(-HISTORY);   // Verlaufsstreifen
+      p.wins = (p.wins | 0) + 1;
+      if (G.loser) H.durakPid = p.pid;       // Strafe (Mütze, Teeglas) bleibt bis zum nächsten Verlierer
+      else if (G.winMark) H.winPid = p.pid;  // Naurang: Rosette bis zum nächsten Sieger
+      if (G.loser || G.winMark) H.history = (H.history || []).concat([p.pid]).slice(-HISTORY);   // Verlaufsstreifen
     }
     /* ---------- Revanche: alle melden sich bereit, dann Countdown ----------
      * Bots, Spieler, für die ein Bot spielt, Gegangene und gerade Abwesende halten niemanden auf. Beginnen kann der
      * Countdown erst, wenn mindestens ein Mensch bereit ist (sonst startete eine reine Bot-Runde von selbst). */
     function againOf(p) { return !!(p.bot || p.auto || p.idle || p.left || (!p.local && !p.online) || (H.again && H.again[p.pid])); }
     function againAll() {
-      var g = H.game;
-      if (!g || g.phase !== 'over') return false;
-      var any = false;
-      for (var i = 0; i < H.players.length; i++) {
-        var p = H.players[i];
-        if (!againOf(p)) return false;
-        if (H.again && H.again[p.pid] && !p.bot) any = true;
-      }
-      return any;
+      return !!H.game && H.game.phase === 'over' && H.players.every(againOf) &&
+        H.players.some(function (p) { return !p.bot && H.again && H.again[p.pid]; });
     }
     /* Anwesende Menschen: kein Bot, kein Bot-Vertreter, nicht gegangen, gerade verbunden (oder dieses Gerät) */
     function humansHere() {
-      var n = 0;
-      for (var i = 0; i < H.players.length; i++) {
-        var p = H.players[i];
-        if (!p.bot && !p.auto && !p.idle && !p.left && (p.local || p.online)) n++;
-      }
-      return n;
+      return H.players.filter(function (p) { return !p.bot && !p.auto && !p.idle && !p.left && (p.local || p.online); }).length;
     }
-    function setAgain(i, on) {
-      var p = H.players[i];
-      if (!p || !H.game || H.game.phase !== 'over' || p.bot) return false;
+    function setAgain(p, on) {
+      if (H.game.phase !== 'over') return false;
       H.again = H.again || {};
       if (on) H.again[p.pid] = true; else delete H.again[p.pid];
       return true;
     }
     /* Sitze, auf die gerade gewartet wird (Zeitlimit, Bots). Durak: oft mehrere (alle Angreifer müssen „fertig“ sagen). */
-    function waitSeats(g) {
-      if (!g || g.phase !== 'play') return [];
-      var s = typeof E.clockSeats === 'function' ? E.clockSeats(g) : [g.turn];
-      return Array.isArray(s) ? s.filter(function (x) { return typeof x === 'number' && x >= 0 && x < g.players.length; }) : [];
-    }
+    function waitSeats(g) { return g && g.phase === 'play' ? E.clockSeats(g) : []; }
     /* Sitze, deren Bot jetzt ziehen könnte: die auf der Uhr; Durak mit „Mitangreifen“ auch alle, die sofort nachlegen dürfen. */
-    function botSeats(g) {
-      if (!g || g.phase !== 'play' || typeof E.botSeats !== 'function') return waitSeats(g);
-      var s = E.botSeats(g);
-      return Array.isArray(s) ? s.filter(function (x) { return typeof x === 'number' && x >= 0 && x < g.players.length; }) : waitSeats(g);
-    }
+    function botSeats(g) { return g && g.phase === 'play' && E.botSeats ? E.botSeats(g) : waitSeats(g); }
     function sendState(i) {
       var p = H.players[i];
-      if (!p || p.bot || p.local || !tr) return;
-      tr.publish('p/' + p.pid, {
+      if (!isGuest(p)) return;
+      tell(p.pid, {
         t: 'state', epoch: H.epoch, ver: H.ver, round: H.round || 0, ack: p.ack || 0, seat: i,
         lobby: lobbyInfo(), view: H.game ? E.viewFor(H.game, i) : null, clock: clockMsg(), room: roomInfo()
       });
     }
+    function sendAll() { H.players.forEach(function (p, i) { sendState(i); }); }
 
     /* ---------- Zeitlimit (führt der Host) ----------
      * Zug: T.turn ab jedem neuen Spielstand; läuft die Zeit ab, zieht der Host für jeden Sitz, auf den noch
@@ -753,43 +673,40 @@
      * Sind alle bereit, beginnt sie nach T.start – bis dahin kann jeder „Bereit“ noch zurücknehmen.
      * Die Gäste bekommen mit jedem Stand die Restzeit und rechnen sie auf ihre eigene Uhr um. */
     function clockMsg() {
-      if (!clock || !clock.end) return null;
-      return { left: Math.max(0, clock.end - Date.now()), total: clock.total, kind: clock.kind };
+      return clock && clock.end ? { left: Math.max(0, clock.end - Date.now()), total: clock.total, kind: clock.kind } : null;
     }
     function armClock() {
-      if (role !== 'host' || !H) return;
       var g = H.game, now = Date.now(), next = null;
+      /* Uhr über ms; läuft schon eine mit diesem Schlüssel, läuft sie einfach weiter */
+      function timer(key, ms, kind) {
+        return clock && clock.key === key ? clock : { key: key, end: now + ms, total: ms, kind: kind };
+      }
       if (g && g.phase === 'swap') {
-        var base = 'swap:' + (H.round || 0);
+        var base = 'swap:' + H.round;
         var swapEnd = clock && clock.base === base ? clock.swapEnd : (T.swap > 0 ? now + T.swap : 0);
-        var all = g.holdStart && g.players.every(function (q) { return q.ready; });
-        if (all) {
-          var goEnd = clock && clock.key === base + ':go' ? clock.end : now + T.start;
-          if (swapEnd && swapEnd < goEnd) goEnd = swapEnd;
-          next = { key: base + ':go', base: base, swapEnd: swapEnd, end: goEnd, total: T.start, kind: 'start' };
-        } else {
-          next = { key: base, base: base, swapEnd: swapEnd, end: swapEnd, total: T.swap, kind: 'swap' };
-        }
+        if (g.holdStart && g.players.every(function (q) { return q.ready; })) {
+          next = timer(base + ':go', T.start, 'start');
+          if (swapEnd) next.end = Math.min(next.end, swapEnd);
+        } else next = { key: base, end: swapEnd, total: T.swap, kind: 'swap' };
+        next.base = base;
+        next.swapEnd = swapEnd;
       } else if (againAll()) {
         /* Allein unter Bots (kein anderer anwesender Mensch): niemand muss noch zurücknehmen können – nur ein kurzer
          * Takt, damit der Knopf sichtbar „Los“ sagt, dann gleich die Revanche */
-        var ak = 'again:' + (H.round || 0), at = humansHere() > 1 ? T.start : Math.min(T.start, AGAIN_SOLO);
-        next = clock && clock.key === ak ? clock : { key: ak, end: now + at, total: at, kind: 'again' };
-      } else if (g && g.phase === 'play' && turnMs() > 0 && waitSeats(g).length) {
+        next = timer('again:' + H.round, humansHere() > 1 ? T.start : Math.min(T.start, AGAIN_SOLO), 'again');
+      } else if (turnMs() > 0 && waitSeats(g).length) {
         /* Naurang führt die Uhr je Zug (turnSeq bleibt zwischen Holen, Ablegen und „Fertig“ gleich), die anderen je
          * Spielstand. Naurang-Fertig-Uhr: Hand komplett, nur noch „Fertig“ möglich → eigene kurze Uhr (T.finish). */
         var fin = g.game === 'naurang' && g.step === 'finish';
-        var key = 'play:' + (H.round || 0) + ':' + (typeof g.turnSeq === 'number' ? 't' + g.turnSeq : g.seq) + (fin ? ':fin' : '');
-        var ms = fin ? Math.min(T.finish, turnMs()) : turnMs();
-        next = clock && clock.key === key ? clock : { key: key, end: now + ms, total: ms, kind: fin ? 'rush' : 'turn' };
+        next = timer('play:' + H.round + ':' + (g.turnSeq ? 't' + g.turnSeq : g.seq) + (fin ? ':fin' : ''),
+          fin ? Math.min(T.finish, turnMs()) : turnMs(), fin ? 'rush' : 'turn');
       }
       clock = next;
-      if (clockTimer) { clearTimeout(clockTimer); clockTimer = null; }
+      clearTimeout(clockTimer);
       if (clock && clock.end) clockTimer = setTimeout(onClock, Math.max(0, clock.end - now));
     }
     function onClock() {
-      clockTimer = null;
-      if (role !== 'host' || !H || !H.game || !clock || !clock.end) return;
+      if (!clock || !clock.end) return;
       if (Date.now() < clock.end) return armClock();
       var g = H.game;
       if (clock.kind === 'again') {
@@ -815,142 +732,125 @@
      * als {t:'emo', from, k, to} an alle anderen. Der Absender zeigt seine Reaktion sofort selbst. */
     var emoB = {};
     function emoTake(key) {
-      var now = Date.now(), b = emoB[key];
-      if (!b) b = emoB[key] = { n: EMO_BURST, at: now };
-      b.n = Math.min(EMO_BURST, b.n + Math.max(0, now - b.at) / T.emo);
-      b.at = now;
-      if (b.n < 1) return false;
-      b.n -= 1;
-      return true;
+      var now = Date.now(), b = emoB[key] || { n: EMO_BURST, at: now };
+      var n = Math.min(EMO_BURST, b.n + Math.max(0, now - b.at) / T.emo), ok = n >= 1;
+      emoB[key] = { n: ok ? n - 1 : n, at: now };
+      return ok;
     }
     /* Nur bekannte Form: k 0..5, to ein anderer Sitz oder -1 */
     function emoClean(k, to, from, n) {
-      if (typeof k !== 'number' || k % 1 !== 0 || k < 0 || k >= EMOJI.length) return null;
-      if (typeof to !== 'number' || to % 1 !== 0 || to < 0 || to >= n || to === from) to = -1;
-      return { from: from, k: k, to: to };
+      return KC.isIndex(k, EMOJI.length) ? { from: from, k: k, to: KC.isIndex(to, n) && to !== from ? to : -1 } : null;
     }
     function hostEmo(e) {
-      if (!H) return;
-      for (var j = 0; j < H.players.length; j++) {
-        var q = H.players[j];
-        if (j === e.from || q.bot || q.local || q.left || !tr) continue;
-        tr.publish('p/' + q.pid, { t: 'emo', from: e.from, k: e.k, to: e.to });
-      }
-      if (e.from !== 0) { try { onEmo(e); } catch (err) { if (typeof console !== 'undefined') console.error(err); } }
+      H.players.forEach(function (q, j) {
+        if (j !== e.from && isGuest(q) && !q.left) tell(q.pid, { t: 'emo', from: e.from, k: e.k, to: e.to });
+      });
+      if (e.from !== 0) safeCall(onEmo, e);
     }
     /* Bots reagieren auch, selten (Durak: 30 % Lachen über den Durak, 15 % Klatschen nach eigenem Bito) */
     function botReact() {
       var g = H && H.game, ev = g && g.ev;
-      if (role !== 'host' || !ev || typeof ev.seq !== 'number') return;
+      if (!ev) return;
       var key = (H.round || 0) + ':' + ev.seq;
       if (H.emoKey === key) return;
       H.emoKey = key;
-      var bots = [], plan = [], R = api.emoRandom, i, late = 0;
-      for (i = 0; i < H.players.length; i++) if (H.players[i].bot) bots.push(i);
+      var plan = [], R = api.emoRandom, late = 0, n = H.players.length;
+      function isBot(i) { return !!H.players[i] && H.players[i].bot; }
+      var bots = H.players.map(function (p, i) { return i; }).filter(isBot);
       if (!bots.length) return;
-      function other(not) { var c = bots.filter(function (b) { return b !== not; }); return c.length ? c[Math.floor(R() * c.length) % c.length] : -1; }
-      var over = g.phase === 'over' && !g.draw && typeof g.loser === 'number' && g.loser >= 0, n = H.players.length;
-      function isBot(i) { return !!(H.players[i] && H.players[i].bot); }
+      function react(from, k, to) { if (from >= 0) plan.push({ from: from, k: k, to: to }); }
+      /* irgendein Bot außer `not`, -1 = keiner da */
+      function other(not) {
+        var c = bots.filter(function (b) { return b !== not; });
+        return c.length ? c[KC.pickIdx(R, c.length)] : -1;
+      }
+      /* Alle Bots außer `to`, jeder mit 30 %, höchstens zwei */
+      function crowd(k, to) { bots.forEach(function (b) { if (b !== to && plan.length < 2 && R() < 0.3) react(b, k, to); }); }
+      var over = g.phase === 'over' && !g.draw && KC.isIndex(g.loser, n);
       if (gameId() === 'naurang') {
-        /* Sieg: 30 % je Bot Klatschen für den Sieger (höchstens zwei); nimmt jemand die Karte, die ein Bot gerade
-         * abgelegt hat (der Platz vor ihm), 15 % Schreck */
-        var won = g.phase === 'over' && typeof g.winner === 'number' && g.winner >= 0;
-        if (won) bots.forEach(function (b) { if (b !== g.winner && plan.length < 2 && R() < 0.3) plan.push({ from: b, k: 1, to: g.winner }); });
-        /* Das Klatschen kommt erst, wenn der Stempel „NAURANG“ gesessen hat (Reihen ≈ 0,9 s + Stempel), sonst landete es
-         * auf den Buchstaben (DESIGN.md 12.10) */
-        if (won) late = Math.round(T.botEmo * 1.5);
-        else if (ev.t === 'take') { i = (ev.seat + n - 1) % n; if (i !== ev.seat && isBot(i) && R() < 0.15) plan.push({ from: i, k: 3, to: ev.seat }); }
+        if (g.phase === 'over') {
+          /* Klatschen für den Sieger – erst, wenn der Stempel „NAURANG“ gesessen hat (Reihen ≈ 0,9 s + Stempel), sonst
+           * landete es auf den Buchstaben (DESIGN.md 12.10) */
+          crowd(1, g.winner);
+          late = Math.round(T.botEmo * 1.5);
+        } else if (ev.t === 'take') {
+          /* Jemand nimmt die Karte, die ein Bot gerade abgelegt hat (der Platz vor ihm): 15 % Schreck */
+          var prev = (ev.seat + n - 1) % n;
+          if (isBot(prev) && R() < 0.15) react(prev, 3, ev.seat);
+        }
         /* Stapel umgedreht: 15 % ein Bot (nicht der Zieher) seufzt mit der Schildkröte über sich; Hand komplett bei einem
          * Menschen (Fertig-Uhr läuft): 25 % ein Bot Schreck auf ihn (bei Bots drückt „Fertig“ gleich, das Ende folgt) */
-        else if (ev.t === 'draw' && ev.flip && R() < 0.15) { i = other(ev.seat); if (i >= 0) plan.push({ from: i, k: 4, to: -1 }); }
-        else if (ev.t === 'discard' && ev.complete && !isBot(ev.seat) && R() < 0.25) { i = other(ev.seat); if (i >= 0) plan.push({ from: i, k: 3, to: ev.seat }); }
+        else if (ev.t === 'draw' && ev.flip && R() < 0.15) react(other(ev.seat), 4, -1);
+        else if (ev.t === 'discard' && ev.complete && !isBot(ev.seat) && R() < 0.25) react(other(ev.seat), 3, ev.seat);
       } else if (gameId() === 'durak') {
-        if (over) bots.forEach(function (b) { if (b !== g.loser && plan.length < 2 && R() < 0.3) plan.push({ from: b, k: 0, to: g.loser }); });
-        else if (ev.t === 'bita' && H.players[ev.def] && H.players[ev.def].bot && R() < 0.15) plan.push({ from: ev.def, k: 1, to: -1 });
-        else if (ev.t === 'took' && (ev.n | 0) >= 6 && R() < 0.2) { i = other(ev.def); if (i >= 0) plan.push({ from: i, k: 0, to: ev.def }); }
-      } else {
-        if (over && R() < 0.25) { i = other(g.loser); if (i >= 0) plan.push({ from: i, k: 0, to: g.loser }); }
-        else if (ev.t === 'pickup' && (ev.n | 0) >= 5 && R() < 0.25) { i = other(ev.seat); if (i >= 0) plan.push({ from: i, k: 0, to: ev.seat }); }
-      }
+        if (over) crowd(0, g.loser);
+        else if (ev.t === 'bita' && isBot(ev.def) && R() < 0.15) react(ev.def, 1, -1);
+        else if (ev.t === 'took' && (ev.n | 0) >= 6 && R() < 0.2) react(other(ev.def), 0, ev.def);
+      } else if (over && R() < 0.25) react(other(g.loser), 0, g.loser);
+      else if (ev.t === 'pickup' && (ev.n | 0) >= 5 && R() < 0.25) react(other(ev.seat), 0, ev.seat);
       plan.forEach(function (e, j) {
         var pid = H.players[e.from].pid;
         setTimeout(function () {
-          if (role !== 'host' || !H || !H.players[e.from] || H.players[e.from].pid !== pid) return;
+          if (!H || !H.players[e.from] || H.players[e.from].pid !== pid) return;
           if (emoTake(pid)) hostEmo(emoClean(e.k, e.to, e.from, H.players.length));
         }, Math.round(T.botEmo * (1 + 0.5 * R())) + late + j * 450);
       });
     }
-    function deny(pid, why, more) { if (tr) tr.publish('p/' + pid, Object.assign({ t: 'deny', why: why }, more || {})); }
+    function deny(pid, why, more) { tell(pid, Object.assign({ t: 'deny', why: why }, more)); }
     function bump() {
       H.ver++;
       syncOrder();
-      if (H.game && H.game.game === 'karma' && H.game.phase === 'play') ttTurn(H.game);
       countWin();
       armClock();
       save();
-      for (var i = 0; i < H.players.length; i++) sendState(i);
+      sendAll();
       if (dir && JSON.stringify(dirEntry()) !== dirLast) dirSendSoon();
       emit();
       driveBots();
       botReact();
     }
-    /* idle zählt nur in Spielen, die es kennen (IDLE_GAMES) – nur dort gibt es Band und Roboter, um es zu sehen und zu beenden */
-    function isAuto(i) { var p = H.players[i]; return !!(p && (p.bot || p.auto || (p.idle && IDLE_GAMES[gameId()]))); }
+    /* Zieht für diesen Sitz gerade ein Bot? */
+    function isAuto(i) { var p = H.players[i]; return p.bot || p.auto || p.idle; }
     /* ---------- Abwesend (DESIGN.md 13.3 „Abwesend“ 2–5, 11.8 f) ----------
      * Naurang: Hatte derselbe Spieler in zwei Zügen in Folge einen Zeitablauf, setzt der Host p.idle – ab dann spielt
      * ein Bot für ihn (isAuto). p.idle endet nur mit einer eigenen Spielaktion oder mit {t:'idle', on:false} (Tipp auf
      * das Band „Du warst weg“) – nicht mit ping/hello und nicht mit der Runde. Ein eigener Zug ohne Zeitablauf (jede
      * eigene Spielaktion) setzt den Zähler auf 0. p.auto (selbst gewählt bzw. bei Gegangenen) bleibt davon getrennt.
-     * KARMA: ein Zug zählt einmal, auch wenn der Spieler nach dem Aufdecken am Zug bleibt (ttTurn). In der Tauschphase macht der Bot einen Abwesenden gleich bereit (driveBots).
+     * KARMA: jeder Zeitablauf zählt, auch zwei nacheinander, wenn der Spieler am Zug bleibt. In der Tauschphase macht
+     * der Bot einen Abwesenden gleich bereit (driveBots).
      * Durak: ein Zug = ein Durchgang (g.bouts) – mehrere Zeitabläufe im selben Durchgang (eröffnen, dann „fertig“)
      * zählen einmal; abwesend erst nach Zeitabläufen in zwei Durchgängen ohne eigene Aktion dazwischen. */
-    var IDLE_GAMES = { karma: true, durak: true, naurang: true };
-    /* KARMA kennt kein turnSeq: Der Host zählt die Züge selbst mit (ein neuer Zug = ein anderer Sitz am
-     * Zug oder eine neue Runde). Wird bei jedem Stand (bump) und vor jedem Zeitablauf gefragt. */
-    function ttTurn(g) {
-      var r = H.round || 0;
-      if (!H.ttT || H.ttR !== r || H.ttS !== g.turn) { H.ttT = (H.ttT | 0) + 1; H.ttR = r; H.ttS = g.turn; }
-      return H.ttT;
-    }
-    function turnKey(g) {
-      return (H.round || 0) + ':' + (g.game === 'karma' ? 'z' + ttTurn(g) : g.game === 'durak' ? 'b' + (g.bouts | 0)
-        : typeof g.turnSeq === 'number' ? g.turnSeq : g.seq);
-    }
+    function turnKey(g) { return (H.round || 0) + ':' + (g.game === 'durak' ? 'b' + (g.bouts | 0) : g.turnSeq || g.seq); }
     function noteTimeout(i, key) {
       var p = H.players[i];
-      if (!p || p.bot || p.auto || !IDLE_GAMES[gameId()] || p.toKey === key) return;
+      if (p.bot || p.auto || p.toKey === key) return;
       p.toKey = key;
       p.toN = (p.toN | 0) + 1;
       if (p.toN >= 2) p.idle = true;
     }
-    function noteOwn(i, a) {
-      var p = H.players[i];
-      /* Das selbsttätige „Fertig“ der Spielhilfe (Durak, a.auto) ist kein Lebenszeichen. Jedes Tippen auf „Revanche“
-       * ist eines – auch das Abwählen: Ein Abwesender gilt schon als bereit (againOf), sein erster Tipp sendet on:false */
-      if (!p || !a || a.auto) return;
-      p.toN = 0;
-      p.toKey = null;
-      p.idle = false;
+    function awake(p) { p.toN = 0; p.toKey = null; p.idle = false; }
+    /* Aktion eines Menschen auf Sitz i: ein Spielzug, {t:'again', on} (Revanche bereit) oder {t:'idle', on:false} („Du
+     * warst weg“; abwesend setzt nur der Host selbst). true, wenn sie galt – und dann ein Lebenszeichen, außer beim
+     * selbsttätigen „Fertig“ der Spielhilfe (Durak, a.auto). Jedes Tippen auf „Revanche“ ist eines, auch das Abwählen:
+     * Ein Abwesender gilt schon als bereit (againOf), sein erster Tipp sendet on:false. */
+    function playerAct(i, a) {
+      if (!H.game) return false;
+      var p = H.players[i], t = a && a.t;   // a kann von außen Müll sein: den lehnt der Regelkern ab
+      var ok = t === 'again' ? setAgain(p, a.on) : t === 'idle' ? !a.on : E.applyAction(H.game, i, a).ok;
+      if (ok && !a.auto) awake(p);
+      return ok;
     }
-    function setIdle(i, on) {
-      var p = H.players[i];
-      if (!p || p.bot || on) return false;   // abwesend setzt nur der Host selbst (Zeitabläufe)
-      p.toN = 0;
-      p.toKey = null;
-      p.idle = false;
-      return true;
+    /* Ein Bot-Zug für Sitz i. true, wenn dort ein Bot spielt und er etwas getan hat */
+    function botAct(i) {
+      var a = isAuto(i) && botMove(H.game, i);
+      return !!a && E.applyAction(H.game, i, a).ok;
     }
     function driveBots() {
       if (!H || !H.game) return;
       var g = H.game;
       if (g.phase === 'swap') {
         var changed = false;
-        for (var i = 0; i < g.players.length; i++) {
-          if (isAuto(i) && !g.players[i].ready) {
-            var a = botMove(g, i);
-            if (a && E.applyAction(g, i, a).ok) changed = true;
-          }
-        }
+        g.players.forEach(function (q, i) { if (!q.ready && botAct(i)) changed = true; });
         if (changed) bump();
         return;
       }
@@ -959,75 +859,61 @@
       if (g.phase === 'play' && !botTimer && botSeats(g).some(isAuto)) {
         botTimer = setTimeout(function () {
           botTimer = null;
-          if (!H || !H.game || H.game.phase !== 'play') return;
-          var seats = botSeats(H.game);
-          for (var k = 0; k < seats.length; k++) {
-            if (!isAuto(seats[k])) continue;
-            var act = botMove(H.game, seats[k]);
-            if (act && E.applyAction(H.game, seats[k], act).ok) return bump();
-          }
+          if (botSeats(H.game).some(botAct)) bump();
         }, botDelay(gameId(), g.ev));
       }
     }
     /* Der Verlierer der letzten Runde (KARMA: wer übrig bleibt, Durak: der Durak) – für „Wer fängt an?“.
      * Gemerkt wird er über seine Spieler-ID, weil sich die Sitze ändern können (Mischen, jemand ist gegangen). */
     function rememberLoser() {
-      var g = H.game;
-      H.loserPid = null;
-      if (g && g.phase === 'over' && typeof g.loser === 'number' && H.players[g.loser]) H.loserPid = H.players[g.loser].pid;
+      var g = H.game, p = g.phase === 'over' && H.players[g.loser];
+      H.loserPid = p ? p.pid : null;
     }
     /* Nach jeder gespielten Runde werden die Plätze neu gemischt (abschaltbar). Die Strichliste hängt am
      * Spieler, nicht am Platz. true, wenn sich die Reihenfolge geändert hat. */
     function mixSeats() {
-      if (!(H.round > 0) || !mixOn() || H.players.length < 3) return false;
-      var by = {}, ids = H.players.map(function (p, i) { by[i] = p; return i; });
-      var order = mixOrder(ids, api.random);
-      var same = order.every(function (x, i) { return x === i; });
-      if (!same) H.players = order.map(function (i) { return by[i]; });
-      return !same;
+      if (!willMix()) return false;
+      var old = H.players, order = mixOrder(old.map(function (p, i) { return i; }), api.random);
+      H.players = order.map(function (i) { return old[i]; });
+      return order.some(function (x, i) { return x !== i; });
     }
     function newGame() {
       dropLeft();
       syncOrder();   // Beitritts-Reihenfolge festhalten, bevor gemischt wird (reihum folgt Spielern, nicht Sitzen)
       var mixed = mixSeats();
-      var game = gameId(), G = GAMES[game], ps = H.players, st = resolveStart(ps), opts;
-      if (game === 'durak') {
-        opts = { deck: decksNow(ps.length), startBy: st.by, joinIn: !!(H.opts && H.opts.joinIn) };   // ohne startSeat entscheidet der Regelkern (Trumpf bzw. Los)
-      } else {
-        opts = { decks: decksNow(ps.length) };
-        if (G.elf) opts.elf = elfOn();
-        if (st.seat >= 0) opts.startBy = st.by;                 // sonst lost der Regelkern aus
-      }
-      if (st.seat >= 0) {
+      var G = GAMES[gameId()], ps = H.players, st = resolveStart(ps), deck = decksNow(ps.length);
+      var opts = gameId() === 'durak' ? { deck: deck, startBy: st.by, joinIn: !!opt('joinIn') } : { decks: deck };
+      if (G.elf) opts.elf = elfOn();
+      if (st.seat >= 0) {   // sonst entscheidet der Regelkern (Durak: Trumpf bzw. Los, die anderen losen aus)
         // Durak rechnet bei 'after' selbst einen Sitz weiter: dort kommt der Sitz des Verlierers mit.
         // Naurang reihum: der Starter steht schon fest (nextStarter) und geht als 'set' an den Regelkern.
-        opts.startSeat = st.by === 'after' && G.after1 ? st.loser : st.seat;
-        if (st.rot) opts.startBy = 'set';
+        opts.startSeat = st.by === 'after' && G.after1 ? st.from : st.seat;
+        opts.startBy = st.rot ? 'set' : st.by;
       }
       H.loserPid = null;
       H.round = (H.round || 0) + 1;   // Aktionen tragen die Rundennummer: Nachzügler aus einer alten Runde zählen nicht
       if (T.start > 0 && G.swap) opts.holdStart = true;   // alle bereit → kurzer Countdown, erst dann beginnt die Runde (siehe armClock)
       if (mixed) opts.mixed = true;
       var g = E.createGame(ps.map(function (q) { return { name: q.name, bot: !!q.bot }; }), opts);
-      if (g && typeof g.startSeat === 'number' && ps[g.startSeat]) H.starterPid = ps[g.startSeat].pid;   // für reihum
-      
+      H.starterPid = ps[g.startSeat].pid;   // für reihum
       return g;
     }
-    function removePlayer(i) { H.players.splice(i, 1); }
     /* Neue Runde erlaubt? Wenn die Partie vorbei ist – bei KARMA schon, sobald der Sieger feststeht. */
-    function rematchOk(g) { return g.phase === 'over' || (!!GAMES[gameId()].early && g.winner !== null && g.winner !== undefined); }
+    function rematchOk(g) { return g.phase === 'over' || (GAMES[gameId()].early && g.winner !== null); }
     /* Spieler, die mitten in der Partie gegangen sind, vor der nächsten Runde entfernen. */
-    function dropLeft() {
-      H.players = H.players.filter(function (p) { return !p.left; });
+    function dropLeft() { H.players = present(); }
+    /* Vor einer neuen Runde und zurück in der Lobby: niemand wird mehr vertreten, niemand ist für die Revanche bereit */
+    function clearTable() {
+      dropLeft();
+      H.players.forEach(function (q) { q.auto = false; });
+      H.again = {};
     }
     function hostOnMsg(ch, m) {
-      if (!H || ch !== 'h' || !m || typeof m.pid !== 'string' || !m.pid) return;
-      var i = -1;
-      for (var k = 0; k < H.players.length; k++) if (H.players[k].pid === m.pid && !H.players[k].bot && !H.players[k].local) i = k;
-      var now = Date.now();
+      if (ch !== 'h' || !m || typeof m.pid !== 'string' || !m.pid) return;
+      var now = Date.now(), i = H.players.findIndex(function (p) { return p.pid === m.pid && isGuest(p); });
       if (i < 0) {
         if (m.t === 'bye') return;
-        if (H.kicked && H.kicked.indexOf(m.pid) >= 0) return deny(m.pid, 'kicked');
+        if (H.kicked.indexOf(m.pid) >= 0) return deny(m.pid, 'kicked');
         if (m.t !== 'hello' || m.pid === 'local' || m.pid.indexOf('bot-') === 0) return deny(m.pid, 'unknown');
         if (H.game) return deny(m.pid, 'running');
         var kn = knownGames(m);
@@ -1037,17 +923,17 @@
         fixBotNames();
         return bump();
       }
-      var p = H.players[i], changed = false;
+      var p = H.players[i], changed = !p.online;
       if (m.t === 'bye') {
         // In der Lobby verschwindet der Spieler; in einer laufenden Partie spielt ein Bot für ihn zu Ende.
-        if (H.game) { p.online = false; p.left = true; p.auto = true; } else removePlayer(i);
+        if (H.game) { p.online = false; p.left = true; p.auto = true; } else H.players.splice(i, 1);
         return bump();
       }
       if (p.left) return deny(m.pid, 'unknown');
       p.seen = now;
-      if (!p.online) { p.online = true; changed = true; }
+      p.online = true;
       if (m.t === 'emo') {
-        var e = emoTake(p.pid) ? emoClean(m.k, m.to, i, H.players.length) : null;
+        var e = emoTake(p.pid) && emoClean(m.k, m.to, i, H.players.length);
         if (e) hostEmo(e);
         if (changed) bump();
         return;
@@ -1055,44 +941,30 @@
       if (p.auto) { p.auto = false; changed = true; }
       // Welche Spiele das Gerät kennt, steht in hello und (seit Naurang) in jedem ping: so wird ein Gast, dessen
       // gespeicherter Eintrag nach einem Fortsetzen des Hosts keine Liste hat, ohne neues hello wieder als aktuell erkannt.
-      if ((m.t === 'hello' || m.t === 'ping') && Array.isArray(m.games)) {
-        var kg = knownGames(m);
-        if (String(kg) !== String(p.games)) { p.games = kg; changed = true; }
-      }
-      if (m.t === 'hello') {
-        if (!H.game && m.name != null && cleanName(m.name) !== p.name) { p.name = cleanName(m.name); fixBotNames(); changed = true; }
-        if (changed) bump(); else sendState(i);
-        return;
-      }
-      if (m.t === 'ping') {
-        if (changed) return bump();
-        if (m.ver !== H.ver || m.epoch !== H.epoch) sendState(i);
-        else tr.publish('p/' + p.pid, { t: 'pong', ver: H.ver });
-        return;
+      var kg = (m.t === 'hello' || m.t === 'ping') && Array.isArray(m.games) ? knownGames(m) : p.games;
+      if (String(kg) !== String(p.games)) { p.games = kg; changed = true; }
+      if (m.t === 'hello' && !H.game && m.name != null && cleanName(m.name) !== p.name) {
+        p.name = cleanName(m.name);
+        fixBotNames();
+        changed = true;
       }
       if (m.t === 'act') {
-        var n = typeof m.n === 'number' ? m.n | 0 : 0;
-        if (n === (p.ack || 0) + 1) {
-          p.ack = n;
-          var stale = typeof m.r === 'number' && m.r !== (H.round || 0);
-          var r = !H.game || stale ? { ok: false } : m.a && m.a.t === 'again' ? { ok: setAgain(i, !!m.a.on) }
-            : m.a && m.a.t === 'idle' ? { ok: setIdle(i, !!m.a.on) } : E.applyAction(H.game, i, m.a);
-          if (r.ok && m.a.t !== 'idle') noteOwn(i, m.a);
-          if (r.ok || changed) return bump();
-          save();
-          return sendState(i);
-        }
-        if (changed) return bump();
-        return sendState(i);   // Duplikat oder Lücke: Stand erneut schicken
+        // Nur die nächste Nummer zählt (sonst Duplikat oder Lücke) und nur aus dieser Runde, sonst geht der Stand erneut hinaus
+        var n = typeof m.n === 'number' ? m.n | 0 : 0, isNext = n === (p.ack || 0) + 1;
+        var stale = typeof m.r === 'number' && m.r !== (H.round || 0);
+        if (isNext) p.ack = n;
+        if (isNext && !stale && playerAct(i, m.a) || changed) return bump();
+        if (isNext) save();
+        return sendState(i);
       }
-      if (changed) bump();
+      if (changed) return bump();
+      if (m.t === 'hello' || m.t === 'ping' && (m.ver !== H.ver || m.epoch !== H.epoch)) sendState(i);
+      else if (m.t === 'ping') tell(p.pid, { t: 'pong', ver: H.ver });
     }
     function hostTick() {
-      if (!H) return;
       var now = Date.now(), changed = false;
       H.players.forEach(function (p) {
-        if (p.bot || p.local) return;
-        if (p.online && now - (p.seen || 0) > T.playerDead) { p.online = false; changed = true; }
+        if (isGuest(p) && p.online && now - p.seen > T.playerDead) { p.online = false; changed = true; }
       });
       // Falls der Zeitgeber des Zeitlimits verschluckt wurde (Seite war im Hintergrund): hier nachholen.
       if (clock && clock.end && now >= clock.end) onClock();
@@ -1102,23 +974,16 @@
      * anderen Namen – sonst stünde dort „Ben greift Ben an“. */
     function shortName(n) { return String(n || '').replace(/^Bot /, '').toLowerCase(); }
     function botNameFree(name, skip) {
-      var sn = shortName(name);
-      for (var k = 0; k < H.players.length; k++) {
-        if (k !== skip && (H.players[k].name === name || shortName(H.players[k].name) === sn)) return false;
-      }
-      return true;
+      return !H.players.some(function (p, k) { return k !== skip && shortName(p.name) === shortName(name); });
     }
     function nextBotName(skip) {
-      for (var i = 0; i < BOT_NAMES.length; i++) if (botNameFree(BOT_NAMES[i], skip)) return BOT_NAMES[i];
-      return 'Bot ' + randId(3);
+      return BOT_NAMES.find(function (name) { return botNameFree(name, skip); }) || 'Bot ' + randId(3);
     }
     /* Kommt in der Lobby ein Mensch mit dem Namen eines Bots dazu (oder benennt sich so), heißt der Bot um. */
     function fixBotNames() {
-      if (!H || H.game) return;
       H.players.forEach(function (p, i) { if (p.bot && !botNameFree(p.name, i)) p.name = nextBotName(i); });
     }
     function startHost() {
-      role = 'host';
       useGame();
       openTransport(H.code, 'h', hostOnMsg);
       dirOpen();
@@ -1149,10 +1014,10 @@
      *  {op:'design', table, cards}                 Tisch- und Karten-Design für alle (jederzeit; fehlt ein Wert, bleibt er).
      *                                              Jedes bekannte Design ist in jedem Spiel wählbar (DESIGN_ALL); die Wahl bleibt
      *                                              beim Spielwechsel, ohne Wahl gilt die Vorgabe des Spiels.
-     *  {op:'opts', decks, mix, turn}               Spiel-Einstellungen (jederzeit; fehlt ein Wert, bleibt er): decks (Durak 'auto'|36|52,
-     *                                              sonst 'auto'|1|1.5|2) und mix (Plätze mischen) gelten ab der nächsten Runde, turn
-     *                                              joinIn (nur Durak, „Mitangreifen“: alle dürfen sofort nachlegen) ebenso; turn
-     *                                              (GAMES[game].turns: 20|30|50 s je Zug) ab dem nächsten Zug
+     *  {op:'opts', decks, mix, joinIn, turn}       Spiel-Einstellungen (jederzeit; fehlt ein Wert, bleibt er): decks (Durak 'auto'|36|52,
+     *                                              KARMA 'auto'|1|1.5|2), mix (Plätze mischen) und joinIn (nur Durak, „Mitangreifen“:
+     *                                              alle dürfen sofort nachlegen) gelten ab der nächsten Runde, turn (20|30|50 s je Zug)
+     *                                              ab dem nächsten Zug
      *  {op:'opts', ai}                             Stärke der Bots 'schwach'|'mittel'|'stark' (jederzeit, gilt ab dem nächsten Bot-Zug,
      *                                              auch für Bots, die für Abwesende spielen)
      *  {op:'opts', elf}                            Naurang „elfte Karte“ (ab der nächsten Runde): true = der Startspieler bekommt eine
@@ -1160,7 +1025,7 @@
      *  {op:'opts', game}                           Spiel wechseln: 'karma'|'durak'|'naurang' – nur in der Lobby und nur, wenn die
      *                                              Spielerzahl passt (Durak höchstens 8, Naurang 3). Setzt die Strichliste zurück und
      *                                              die Deck-Wahl auf 'auto'; „Wer fängt an?“ war die Vorgabe des alten Spiels → Vorgabe des
-     *                                              neuen; die Zugzeit bleibt nur zwischen Spielen mit derselben Uhr-Art.
+     *                                              neuen; die Zugzeit bleibt.
      *  {op:'opts', start, startSeat}               „Wer fängt an?“ (ab der nächsten Runde): 'loser' (Vorgabe), 'after' (Sitz nach dem
      *                                              Verlierer), 'random', 'set' (mit startSeat = Sitz des gewählten Spielers) und bei
      *                                              Durak 'trump'. Ohne Verlierer: KARMA lost aus, Durak nach Trumpf.
@@ -1170,7 +1035,7 @@
      * Ein ungültiger Wert lehnt den ganzen Befehl ab (false), es ändert sich dann nichts.
      */
     session.lobby = function (op) {
-      if (role !== 'host' || !H || !op) return false;
+      if (!H || !op) return false;
       var seat = op.seat | 0, p = H.players[seat];
       switch (op.op) {
         case 'addBot':
@@ -1179,39 +1044,29 @@
           break;
         case 'kick':
           if (H.game || seat <= 0 || !p) return false;
-          removePlayer(seat);
+          H.players.splice(seat, 1);
           if (!p.bot) {
-            H.kicked = (H.kicked || []).concat([p.pid]).slice(-12);
+            H.kicked = H.kicked.concat([p.pid]).slice(-12);
             deny(p.pid, 'kicked');
           }
           break;
         case 'start':
         case 'rematch':
-          if (op.op === 'start' && H.game) return false;
-          if (op.op === 'rematch' && !(H.game && rematchOk(H.game))) return false;
-          if (H.players.filter(function (q) { return !q.left; }).length > maxNow()) return false;   // mehr, als das Spiel erlaubt
-          if (H.players.filter(function (q) { return !q.left; }).length < 2) {
-            if (op.op === 'start' || !H.game) return false;
-            rememberLoser();
-            H.game = null;                // zu wenige übrig: zurück in die Lobby
-          } else {
-            if (op.op === 'rematch') rememberLoser();
-            H.game = newGame();
-          }
-          dropLeft();
-          H.players.forEach(function (q) { q.auto = false; });
-          H.again = {};
+          if (op.op === 'start' ? H.game : !H.game || !rematchOk(H.game)) return false;
+          var here = present().length;
+          if (here > maxNow() || here < 2 && !H.game) return false;
+          if (H.game) rememberLoser();
+          H.game = here < 2 ? null : newGame();   // zu wenige übrig: zurück in die Lobby
+          clearTable();
           break;
         case 'toLobby':
           if (!H.game) return false;
           rememberLoser();
           H.game = null;
-          dropLeft();
-          H.players.forEach(function (q) { q.auto = false; });
-          H.again = {};
+          clearTable();
           break;
         case 'auto':
-          if (!H.game || !p || p.bot || p.local || p.left) return false;
+          if (!H.game || !p || !isGuest(p) || p.left) return false;
           if (op.on && p.online) return false;   // nur für abwesende Spieler
           p.auto = !!op.on;
           break;
@@ -1224,20 +1079,18 @@
           H.design = { table: op.table == null ? hd.table : nt, cards: op.cards == null ? hd.cards : nc };
           break;
         case 'opts':
-          var o = H.opts || {}, cur = gameId(), np = H.players.length;
-          var no = { game: cur, decks: GAMES[cur].decks.indexOf(o.decks) >= 0 ? o.decks : 'auto', mix: o.mix, joinIn: !!o.joinIn, turn: o.turn,
-            start: startOpt(), startPid: o.startPid || null, elf: o.elf !== false, ai: aiOf(o.ai) };
+          var cur = gameId(), np = H.players.length;
+          var no = { game: cur, decks: decksOpt(), mix: opt('mix'), joinIn: !!opt('joinIn'), turn: opt('turn'),
+            start: startOpt(), startPid: opt('startPid') || null, elf: elfOn(), ai: aiNow() };
           var switched = op.game != null && op.game !== cur;
           if (switched) {
-            if (!Object.prototype.hasOwnProperty.call(GAMES, op.game)) return false;
-            if (H.game || !engineFor(op.game)) return false;              // nur in der Lobby, und der Regelkern muss da sein
+            if (gameOf(op.game) !== op.game || H.game || !engineFor(op.game)) return false;   // nur in der Lobby, und der Regelkern muss da sein
             if (np > GAMES[op.game].max) return false;                     // zu viele Spieler für dieses Spiel
             if (H.players.some(function (p) { return oldDevice(p, op.game); })) return false;   // ein Gerät kennt das Spiel nicht
-            var GO = GAMES[cur], GN = GAMES[op.game];
             no.game = op.game; no.decks = 'auto';
             /* Vorgabe des alten Spiels (oder unbekannt im neuen) → Vorgabe des neuen; eine andere Wahl wird mitgenommen */
-            if (no.start === GO.start[0] || GN.start.indexOf(no.start) < 0) no.start = GN.start[0];
-            if (GN.turns.indexOf(no.turn) < 0) delete no.turn;
+            var list = GAMES[op.game].start;
+            no.start = no.start === GAMES[cur].start[0] ? list[0] : oneOf(list, no.start, list[0]);
           }
           var G = GAMES[no.game];
           if (op.decks != null) { if (G.decks.indexOf(op.decks) < 0) return false; no.decks = op.decks; }
@@ -1255,7 +1108,7 @@
             if (G.start.indexOf(want) < 0) return false;
             if (want === 'set') {
               var ss = op.startSeat;
-              if (ss != null && (typeof ss !== 'number' || ss % 1 !== 0 || !H.players[ss] || H.players[ss].left)) return false;
+              if (ss != null && (!KC.isIndex(ss, np) || H.players[ss].left)) return false;
               if (op.startPid != null) {
                 var ps = seatOfPid(H.players, op.startPid);
                 if (ps < 0 || (ss != null && ss !== ps)) return false;   // unbekannt, gegangen oder passt nicht zum Sitz
@@ -1271,15 +1124,12 @@
           if (switched) {
             /* neue Strichliste für das neue Spiel; „abwesend“ aus dem alten Spiel gilt im neuen nicht – jeder
              * beginnt die erste Partie selbst */
-            H.players.forEach(function (q) { q.wins = 0; q.idle = false; q.toN = 0; q.toKey = null; });
-            H.loserPid = null;                                  // ein Verlierer aus dem anderen Spiel zählt nicht
-            H.durakPid = null;
-            H.winPid = null;
+            H.players.forEach(function (q) { q.wins = 0; awake(q); });
+            H.loserPid = H.durakPid = H.winPid = null;          // ein Verlierer aus dem anderen Spiel zählt nicht
             H.starterPid = null;                                // reihum beginnt neu (erste Runde ausgelost)
             H.history = [];
             /* Das Design gehört zum Raum, nicht zum Spiel: Was der Host gewählt hat, bleibt beim Spielwechsel; ohne
              * Wahl gilt die Vorgabe des neuen Spiels (Durak: Datscha + Lubok). */
-            delete H.designBy;
             useGame();
           }
           break;
@@ -1292,7 +1142,9 @@
 
     /* ---------- Mitspieler ---------- */
 
-    function clientSend(m) { if (tr && C) { m.pid = C.pid; tr.publish('h', m); } }
+    function clientSend(m) { m.pid = C.pid; tr.publish('h', m); }
+    function sendAct(x) { clientSend({ t: 'act', n: x.n, r: x.r, a: x.a }); }
+    function tableSize() { return C.lobby && C.lobby.players ? C.lobby.players.length : 0; }
     function clientFail(why, info) {
       var code = C.code, pid = C.pid;
       teardown();
@@ -1326,14 +1178,10 @@
         if (fresh || before !== C.pending.length || !wasOnline) emit();
         return;
       }
-      if (m.t === 'emo') {
-        var n = C.lobby && C.lobby.players ? C.lobby.players.length : 0;
-        var e = typeof m.from === 'number' && m.from % 1 === 0 && m.from >= 0 && m.from < n && m.from !== C.seat ? emoClean(m.k, m.to, m.from, n) : null;
-        if (!wasOnline) emit();
-        if (e) { try { onEmo(e); } catch (err) { if (typeof console !== 'undefined') console.error(err); } }
-        return;
-      }
+      var n = tableSize();
+      var e = m.t === 'emo' && KC.isIndex(m.from, n) && m.from !== C.seat && emoClean(m.k, m.to, m.from, n);
       if (!wasOnline) emit();
+      if (e) safeCall(onEmo, e);
     }
     function clientTick() {
       if (!C || !tr || C.error && C.error !== 'not-found') return;
@@ -1345,15 +1193,19 @@
         if (now >= C.nextPing) { C.nextPing = now + T.ping; clientSend({ t: 'ping', ver: C.ver, epoch: C.epoch, games: Object.keys(GAMES) }); }
         if (C.pending.length && now >= C.nextResend) {
           C.nextResend = now + T.resend;
-          C.pending.forEach(function (x) { clientSend({ t: 'act', n: x.n, r: x.r, a: x.a }); });
+          C.pending.forEach(sendAct);
         }
         var alive = now - C.hostSeen < T.hostDead;
         if (alive !== C.hostOnline) { C.hostOnline = alive; changed = true; }
       }
       if (changed) emit();
     }
+    /* Sofort neu abgleichen, ohne auf die Takte zu warten */
+    function clientNow() {
+      C.nextPing = C.nextHello = C.nextResend = 0;
+      clientTick();
+    }
     function startClient(code, name, pid) {
-      role = 'client';
       C = {
         code: code, pid: pid || randId(12), name: cleanName(name),
         epoch: null, ver: 0, got: false, seat: -1, lobby: null, view: null, error: null,
@@ -1379,55 +1231,42 @@
     /* Spielaktion für den eigenen Sitz (siehe KarmaEngine.applyAction). Daneben auf demselben Weg (bestätigt, neu gesendet):
      * {t:'again', on} (Revanche bereit) und {t:'idle', on:false} („Du warst weg – tippen zum Weiterspielen“). */
     session.act = function (a) {
-      if (role === 'host' && H) {
-        if (!H.game) return false;
-        var r = a && a.t === 'again' ? { ok: setAgain(0, !!a.on) } : a && a.t === 'idle' ? { ok: setIdle(0, !!a.on) } : E.applyAction(H.game, 0, a);
-        if (r.ok && a.t !== 'idle') noteOwn(0, a);
-        if (r.ok) bump();
-        return r.ok;
+      if (H) {
+        var ok = playerAct(0, a);
+        if (ok) bump();
+        return ok;
       }
-      if (role === 'client' && C && C.got) {
-        var n = ++C.seq;
-        var rd = C.round || 0;
-        C.pending.push({ n: n, r: rd, a: a });
-        C.nextResend = Date.now() + T.resend;
-        clientSend({ t: 'act', n: n, r: rd, a: a });
-        emit();
-        return true;
-      }
-      return false;
+      if (!C || !C.got) return false;
+      var x = { n: ++C.seq, r: C.round, a: a };
+      C.pending.push(x);
+      C.nextResend = Date.now() + T.resend;
+      sendAct(x);
+      emit();
+      return true;
     };
 
     /* Emoji-Reaktion senden: k = 0..5 (EMOJI), to = Sitz eines anderen Spielers oder -1 (steigt über dem eigenen Platz
      * auf). false, wenn es gerade nicht geht (kein Raum) oder zu viele auf einmal kamen (Token-Eimer wie beim Host) –
      * dann zeigt die Oberfläche sie auch nicht. */
     session.emo = function (k, to) {
-      if (role === 'host' && H) {
-        var e = emoClean(k, to, 0, H.players.length);
-        if (!e || !emoTake('local')) return false;
-        hostEmo(e);
-        return true;
-      }
-      if (role === 'client' && C && C.got && C.seat >= 0) {
-        var n = C.lobby && C.lobby.players ? C.lobby.players.length : 0, c = emoClean(k, to, C.seat, n);
-        if (!c || !emoTake('me')) return false;
-        clientSend({ t: 'emo', k: c.k, to: c.to });
-        return true;
-      }
-      return false;
+      var seat = H ? 0 : C && C.got ? C.seat : -1;
+      var e = seat >= 0 && emoClean(k, to, seat, H ? H.players.length : tableSize());
+      if (!e || !emoTake(H ? 'local' : 'me')) return false;
+      if (H) hostEmo(e); else clientSend({ t: 'emo', k: e.k, to: e.to });
+      return true;
     };
 
     /* Gespeicherte Sitzung (nach Neuladen) fortsetzen. true, wenn eine gefunden wurde. */
     session.resume = function () {
-      if (!store || role) return false;
+      if (!store || H || C) return false;
       var saved = null;
-      try { saved = JSON.parse(store.getItem(STORE_KEY) || 'null'); } catch (e) { saved = null; }
+      try { saved = JSON.parse(store.getItem(STORE_KEY) || 'null'); } catch (e) { /* unlesbar: wie keine */ }
       if (!saved || !saved.at || Date.now() - saved.at > MAX_AGE) { forget(); return false; }
       if (saved.role === 'host' && saved.H && saved.H.code && Array.isArray(saved.H.players)) {
+        // Anwesenheit wie gespeichert übernehmen; wer wirklich weg ist, fällt nach T.playerDead heraus.
+        saved.H.players.forEach(function (p) { if (isGuest(p)) p.seen = Date.now(); });
         H = saved.H;
         if (!Array.isArray(H.kicked)) H.kicked = [];
-        // Anwesenheit wie gespeichert übernehmen; wer wirklich weg ist, fällt nach T.playerDead heraus.
-        H.players.forEach(function (p) { if (!p.bot && !p.local) p.seen = Date.now(); });
         startHost();
         return true;
       }
@@ -1441,17 +1280,16 @@
 
     /* Raum verlassen (Host: Raum schließen). */
     session.leave = function (silent) {
-      if (role === 'client' && C && tr && !C.error) clientSend({ t: 'bye' });
-      if (role === 'host' && H && tr) H.players.forEach(function (p) { if (!p.bot && !p.local) deny(p.pid, 'closed'); });
-      if (role === 'host' && H) dirClose(true);
-      var old = tr;
-      if (old) {   // kurz offen lassen, damit der Abschied noch rausgeht
-        tr = null; old.onMessage = null; old.onStatus = null;
-        setTimeout(function () { try { old.close(); } catch (e) {} }, 300);
+      if (C && tr && !C.error) clientSend({ t: 'bye' });
+      if (H) {
+        H.players.forEach(function (p) { if (isGuest(p)) deny(p.pid, 'closed'); });
+        dirClose(true);
       }
+      if (tr) closeTransport(tr, 300);
+      tr = null;
       teardown();
       forget();
-      role = null; H = null; C = null;
+      H = C = null;
       if (!silent) emit(); else session.snap = idleSnap();
     };
 
@@ -1459,14 +1297,13 @@
     session.wake = function () {
       if (tr) tr.kick();
       if (dir) { dir.kick(); dirSendSoon(); }
-      if (role === 'client' && C) { C.nextPing = 0; C.nextHello = 0; C.nextResend = 0; clientTick(); }
+      if (C) clientNow();
     };
 
-    /* Laufendes Zeitlimit auf der eigenen Uhr: {end (ms), total (ms), kind: 'turn'|'swap'|'start'} oder null. */
+    /* Laufendes Zeitlimit auf der eigenen Uhr: {end (ms), total (ms), kind (siehe clock)} oder null. */
     session.clock = function () {
-      if (role === 'host') return clock && clock.end ? { end: clock.end, total: clock.total, kind: clock.kind } : null;
-      if (role === 'client' && C && C.got) return C.clock || null;
-      return null;
+      if (H) return clock && clock.end ? { end: clock.end, total: clock.total, kind: clock.kind } : null;
+      return C && C.clock || null;
     };
 
     /* Diagnose: Zustand der Relay-Verbindungen (falls der Transport das anbietet). */
@@ -1479,11 +1316,9 @@
     createSession: createSession, watchRooms: watchRooms, transports: transports, memBus: memBus, T: T,
     normalizeCode: normalizeCode, cleanName: cleanName, randId: randId,
     CODE_ALPHA: CODE_ALPHA, STORE_KEY: STORE_KEY, DESIGNS: DESIGNS, DESIGN_ALL: DESIGN_ALL,
-    MAX_PLAYERS: MAX_PLAYERS, TURN_SECS: TURN_SECS, AI_LEVELS: AI_LEVELS, DECK_OPTS: DECK_OPTS, GAMES: GAMES, DECKS_NOW: DECKS_NOW,
-    maxOf: maxOf, botDelay: botDelay,
-    ENGINES: ENGINES,   // Regelkerne je Spiel überschreiben (Tests); sonst gelten root.KarmaEngine, DurakEngine, NaurangEngine
+    MAX_PLAYERS: MAX_PLAYERS, AI_LEVELS: AI_LEVELS, GAMES: GAMES, botDelay: botDelay,
     cleanRoom: cleanRoom,
-    EMOJI: EMOJI, EMO_BURST: EMO_BURST,
+    EMOJI: EMOJI, randomBytes: randomBytes, safeCall: safeCall,   // auch für mqtt.js
     mixOrder: mixOrder, random: Math.random,   // random: in Tests überschreibbar
     emoRandom: Math.random                     // Zufall der Bot-Reaktionen (eigener, damit er random nicht verschiebt)
   };

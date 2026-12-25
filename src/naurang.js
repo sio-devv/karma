@@ -29,8 +29,8 @@
  * Auslegungen (wo die Regeln schweigen):
  *  - Gibt es weder Stapel noch umdrehbare Karten (höchstens eine offene Karte), ist nur 'take' erlaubt. Hängen bleibt
  *    das Spiel dabei nie: Nach jedem Ablegen liegt mindestens eine offene Karte, die der Nächste nehmen kann.
- *  - Unwichtigste Karte bei Gleichstand: wenigste Nachbarn gleicher Farbe im Abstand 1–2 (jedes Exemplar zählt, Ass
- *    neben 2 und K), dann der niedrigere Rang (Ass zählt hoch), dann Farbe in der Reihenfolge S, H, D, C. Kein Zufall.
+ *  - Unwichtigste Karte bei Gleichstand: wenigste Nachbarn gleicher Farbe im Abstand 1–2 (Ass neben 2 und K),
+ *    dann der niedrigere Rang (Ass zählt hoch), dann Farbe in der Reihenfolge S, H, D, C. Kein Zufall.
  *  - Bot (botAction) = Automatik + Gedächtnis: Unter gleich guten Ablagekarten meidet er Karten, die zu dem passen
  *    (gleiche Farbe, Abstand 0–2), was der nächste Spieler zuletzt offen genommen hat (öffentlich sichtbar).
  *  - Zeitablauf: autoAction liefert {t:'auto'} (im Schritt 'finish' {t:'finish'}); applyAction spielt damit den
@@ -38,12 +38,7 @@
  *    net.js ruft autoAction pro Zeitablauf genau einmal – so kostet ein Zug höchstens einen Zeitablauf. s.turnSeq =
  *    seq zu Beginn des laufenden Zugs (ändert sich nicht zwischen ziehen, ablegen und „Fertig“): Wer die Uhr pro Zug
  *    statt pro Spielstand führen will, nimmt turnSeq statt seq als Schlüssel.
- *  - Sicherheitsnetz (siehe chooseDiscard): Ohne Mischen kehrt die Ablage in gleicher Reihenfolge zurück; mit festen
- *    Regeln liefen einzelne Partien (Sehr schwer, 2–3 Spieler) ewig. Bots wählen ab 3 Umdrehungen unter gleich guten
- *    Karten per Prüfsumme aus seq/Platz/Bild und geben ab 6 Umdrehungen jeden dritten Zug auch eine Karte her, die eine
- *    Lücke mehr kostet. Die Automatik (Zeitablauf eines Menschen) folgt streng worstCard und weicht erst ab, wenn sich
- *    der Spielstand beim Umdrehen nachweislich wiederholt hat (s.stall) – sonst endete die Partie nie. Kein
- *    Zufallsgenerator: gleicher Zustand → gleicher Zug.
+ *  - Sicherheitsnetz gegen Partien, die sich ohne Mischen ewig im Kreis drehen: siehe chooseDiscard.
  *
  * Aktionen (applyAction(s, seat, a) → {ok:true} | {ok:false, err}; s bleibt bei Fehler unverändert):
  *  {t:'draw'} · {t:'take'} · {t:'discard', card} · {t:'finish'} · {t:'auto'} (Rest des Zugs wie die Automatik)
@@ -58,56 +53,26 @@
  *  für den Zieher).
  */
 (function (root, factory) {
-  var api = factory();
+  var api = factory(root.KarmaCards || require('./cards.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.NaurangEngine = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (KC) {
   'use strict';
 
-  var SUITS = ['S', 'H', 'D', 'C'];
-  var SIDX = { S: 0, H: 1, D: 2, C: 3 };
-  var DECKS = [1];
+  var SUITS = KC.SUITS, rank = KC.rank, suit = KC.suit, fail = KC.fail, clone = KC.clone;
   var DECK_OPTS = ['auto'];
   /* Die Hand passt genau auf die Reihen (HAND = Summe von LENS). Immer ein Deck, höchstens 3 Spieler. */
   var HAND = 10, LENS = [4, 3, 3];
   var MAX_PLAYERS = 3;
 
-  function rank(id) { return +id.slice(1); }
-  function suit(id) { return id.charAt(0).toUpperCase(); }
-  function face(id) { return id.charAt(0).toUpperCase() + id.slice(1); }
-  function isJoker() { return false; }
-  function isRedJoker() { return false; }
-  function isBlackJoker() { return false; }
-
-  function cardsOf() { return 52; }
+  function face(id) { return suit(id) + rank(id); }
+  function none() { return false; }   // Joker gibt es nicht
   function maxPlayers() { return MAX_PLAYERS; }
   /* Immer ein Deck – die Funktionen bleiben, weil net.js und die App sie wie bei den anderen Spielen fragen. */
-  function decksFor() { return 1; }
-  function deckOk(n, decks) { return decks === 1 || decks === '1'; }
-  function deckFor() { return 1; }
-
-  function fullDeck() {
-    var d = [];
-    for (var s = 0; s < 4; s++) for (var r = 2; r <= 14; r++) d.push(SUITS[s] + r);
-    return d;
-  }
-  function buildDeck() { return fullDeck(); }
-
-  function defaultRng() {
-    var c = typeof crypto !== 'undefined' && crypto.getRandomValues ? crypto : null;
-    if (!c) return Math.random();
-    var a = new Uint32Array(1);
-    c.getRandomValues(a);
-    return a[0] / 4294967296;
-  }
-  function pickIdx(rng, n) { return Math.min(n - 1, Math.floor((rng || Math.random)() * n)); }
-  function shuffle(a, rng) {
-    for (var i = a.length - 1; i > 0; i--) {
-      var j = pickIdx(rng, i + 1);
-      var t = a[i]; a[i] = a[j]; a[j] = t;
-    }
-    return a;
-  }
+  function cardsOf() { return 52; }
+  function oneDeck() { return 1; }
+  function deckOk(n, decks) { return decks === 1; }
+  function fullDeck() { return KC.deckFrom(2); }
 
   /* ================= Bewertung einer Hand (Abschnitt 4) ================= */
 
@@ -115,40 +80,43 @@
   function posRank(p) { return p === 1 ? 14 : p; }
   function sortLens(lens) { return lens.slice().sort(function (a, b) { return b - a; }); }
 
-  /* Bildzählung einer Hand: Int8Array(60), Index Farbe·15 + Rang. */
-  function countsOf(hand) {
-    var c = new Int8Array(60);
-    for (var i = 0; i < hand.length; i++) {
-      var si = SIDX[suit(hand[i])], r = rank(hand[i]);
-      if (si === undefined || !(r >= 2 && r <= 14)) continue;
-      c[si * 15 + r]++;
-    }
-    return c;
+  /* Gerechnet wird mit Bitmustern je Farbe: Bit r = Karte mit Rang r (jede Karte gibt es einmal). */
+  function masksOf(hand) {
+    var m = [0, 0, 0, 0];
+    hand.forEach(function (id) { m[SUITS.indexOf(suit(id))] |= 1 << rank(id); });
+    return m;
+  }
+  /* Reihe der Länge L ab Position st: als Bitmuster bzw. als Karten der Farbe si */
+  function rowMask(st, L) {
+    var m = 0;
+    for (var q = 0; q < L; q++) m |= 1 << posRank(st + q);
+    return m;
+  }
+  function rowCards(si, st, L) {
+    var row = [];
+    for (var q = 0; q < L; q++) row.push(SUITS[si] + posRank(st + q));
+    return row;
+  }
+  function bits(m) {
+    var n = 0;
+    for (; m; m &= m - 1) n++;
+    return n;
   }
 
-  /* Wenigste Lücken, wenn die Reihen `lens` (absteigend) in EINE Farbe gelegt werden. cnt: Zählung je Rang
-   * (Index 2..14, ab Offset off). Jedes Bild gibt es einmal, also darf es nur in einer Reihe stehen.
-   * want → {cost, starts}. 99 = geht nicht. */
-  function suitMiss(cnt, off, lens, want) {
-    var use = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], best = 99, bestStarts = null, starts = [];
-    var k = lens.length;
-    function rec(i, minStart, cost) {
-      if (cost >= best) return;
-      if (i === k) { best = cost; if (want) bestStarts = starts.slice(); return; }
-      var L = lens[i], ms = i > 0 && lens[i - 1] === L ? minStart : 1, q, r;
-      for (var st = ms; st <= 15 - L; st++) {
-        var ok = true, add = 0;
-        for (q = 0; q < L; q++) { r = posRank(st + q); if (use[r] >= 1) { ok = false; break; } }
-        if (!ok) continue;
-        for (q = 0; q < L; q++) { r = posRank(st + q); if (use[r] >= cnt[off + r]) add++; use[r]++; }
-        starts.push(st);
-        rec(i + 1, st, cost + add);
-        starts.pop();
-        for (q = 0; q < L; q++) use[posRank(st + q)]--;
+  /* Wenigste Lücken, wenn die Reihen `lens` (absteigend) in EINE Farbe mit dem Bitmuster `mask` gelegt werden:
+   * {cost, starts: [Anfang je Reihe]}. Jede Karte darf nur in einer Reihe stehen. cost 99 = geht nicht. */
+  function suitMiss(mask, lens) {
+    var best = { cost: 99, starts: null };
+    (function rec(starts, used, cost) {
+      var i = starts.length, L = lens[i];
+      if (cost >= best.cost) return;
+      if (i === lens.length) { best = { cost: cost, starts: starts }; return; }
+      for (var st = i > 0 && lens[i - 1] === L ? starts[i - 1] : 1; st <= 15 - L; st++) {
+        var row = rowMask(st, L);
+        if (!(row & used)) rec(starts.concat(st), used | row, cost + bits(row & ~mask));
       }
-    }
-    rec(0, 1, 0);
-    return want ? { cost: best, starts: bestStarts } : best;
+    })([], 0, 0);
+    return best;
   }
 
   /* Vorbereitung je Längenliste: alle Teillisten (je Farbe) und alle Verteilungen der Reihen auf die 4 Farben. */
@@ -156,171 +124,103 @@
   function prep(lens) {
     var sl = sortLens(lens), key = sl.join(',');
     if (PREP[key]) return PREP[key];
-    var k = sl.length, subIdx = {}, subs = [], asgSeen = {}, asg = [];
-    function idxOf(list) {
-      var kk = list.join(',');
-      if (subIdx[kk] === undefined) { subIdx[kk] = subs.length; subs.push(list.slice()); }
-      return subIdx[kk];
+    var subs = [], asg = [];
+    /* Stelle von `list` in `all`; Neues kommt hinten dazu */
+    function idxIn(all, list) {
+      var i = all.findIndex(function (x) { return String(x) === String(list); });
+      return i < 0 ? all.push(list) - 1 : i;
     }
-    var total = Math.pow(4, k);
-    for (var a = 0; a < total; a++) {
-      var per = [[], [], [], []], x = a;
-      for (var i = 0; i < k; i++) { per[x % 4].push(sl[i]); x = Math.floor(x / 4); }
-      var t = per.map(idxOf), tk = t.join(',');
-      if (!asgSeen[tk]) { asgSeen[tk] = true; asg.push(t); }
+    for (var a = 0; a < Math.pow(4, sl.length); a++) {
+      var per = [[], [], [], []];
+      for (var i = 0, x = a; i < sl.length; i++, x = Math.floor(x / 4)) per[x % 4].push(sl[i]);
+      idxIn(asg, per.map(function (list) { return idxIn(subs, list); }));
     }
-    PREP[key] = { lens: sl, key: key, subs: subs, asg: asg, cache: {} };
-    return PREP[key];
+    return PREP[key] = { subs: subs, asg: asg, cache: {} };
   }
-  var cacheSize = 0;
-  /* Vektor „fehlende Karten je Teilliste“ für Farbe si (zwischengespeichert nach Bildmuster und Häufigkeiten der Farbe). */
-  function suitVec(P, counts, si) {
-    var off = si * 15, pat = 0;
-    for (var r = 14; r >= 2; r--) pat = pat * 2 + (counts[off + r] > 0 ? 1 : 0);
-    var cache = P.cache;
-    var v = cache[pat];
-    if (!v) {
-      if (cacheSize > 300000) { Object.keys(PREP).forEach(function (kk) { PREP[kk].cache = {}; }); cacheSize = 0; cache = P.cache; }
-      v = new Int8Array(P.subs.length);
-      for (var i = 0; i < P.subs.length; i++) v[i] = suitMiss(counts, off, P.subs[i], false);
-      cache[pat] = v;
-      cacheSize++;
-    }
-    return v;
+  /* Fehlende Karten je Teilliste von P.subs für eine Farbe (zwischengespeichert nach Bitmuster) */
+  function suitVec(P, mask) {
+    return P.cache[mask] || (P.cache[mask] = P.subs.map(function (sub) { return suitMiss(mask, sub).cost; }));
   }
-  function combine(P, v0, v1, v2, v3) {
-    var best = 99, A = P.asg;
-    for (var i = 0; i < A.length; i++) {
-      var a = A[i], d = v0[a[0]] + v1[a[1]] + v2[a[2]] + v3[a[3]];
-      if (d < best) best = d;
-    }
+  /* Beste Verteilung der Reihen auf die Farben: {m: fehlende Karten, split: [Teilliste je Farbe]} */
+  function bestSplit(P, masks) {
+    var v = masks.map(function (mask) { return suitVec(P, mask); }), best = { m: 99, split: null };
+    P.asg.forEach(function (a) {
+      var m = v[0][a[0]] + v[1][a[1]] + v[2][a[2]] + v[3][a[3]];
+      if (m < best.m) best = { m: m, split: a };
+    });
     return best;
   }
-  function vecsOf(P, counts) {
-    return [suitVec(P, counts, 0), suitVec(P, counts, 1), suitVec(P, counts, 2), suitVec(P, counts, 3)];
-  }
-
   /* Wie viele Karten fehlen der Hand noch zu den Reihen `lens`? 0 = alle Reihen stehen. */
-  function missing(hand, lens) {
-    var P = prep(lens), counts = countsOf(hand), v = vecsOf(P, counts);
-    return combine(P, v[0], v[1], v[2], v[3]);
-  }
+  function missing(hand, lens) { return bestSplit(prep(lens), masksOf(hand)).m; }
 
-  /* Nachbarn gleicher Farbe im Abstand 1–2 (Ass steht neben 2 und K), jedes Exemplar zählt. */
+  /* Abstand zweier Ränge in einer Reihe (Ass steht neben 2 und K) */
   function dist(r1, r2) {
-    var a = r1 === 14 ? [1, 14] : [r1], b = r2 === 14 ? [1, 14] : [r2], d = 99;
-    for (var i = 0; i < a.length; i++) for (var j = 0; j < b.length; j++) d = Math.min(d, Math.abs(a[i] - b[j]));
-    return d;
+    var d = Math.abs(r1 - r2);
+    return r1 === 14 || r2 === 14 ? Math.min(d, 13 - d) : d;
   }
-  function neighbors(counts, si, r) {
-    var nb = 0, off = si * 15;
-    for (var r2 = 2; r2 <= 14; r2++) {
-      if (r2 === r || !counts[off + r2]) continue;
-      var d = dist(r, r2);
-      if (d === 1 || d === 2) nb += counts[off + r2];
-    }
+  /* Wie viele Karten der Farbe liegen im Abstand 1–2 von Rang r? */
+  function neighbors(mask, r) {
+    var nb = 0;
+    for (var r2 = 2; r2 <= 14; r2++) if (mask >> r2 & 1 && dist(r, r2) <= 2) nb++;
     return nb;
   }
 
-  /* Alle ablegbaren Bilder mit Bewertung: [{id, face, m (fehlende Karten danach), nb, r, si}] in Handreihenfolge. */
+  /* Alle ablegbaren Karten mit Bewertung: [{id, m (fehlende Karten danach), nb, r, si}] in Handreihenfolge. */
   function discardScores(hand, lens, forbid) {
-    var P = prep(lens), counts = countsOf(hand), v = vecsOf(P, counts);
-    var ff = forbid ? face(forbid) : null, seen = {}, res = [];
-    for (var i = 0; i < hand.length; i++) {
-      var f = face(hand[i]);
-      if (f === ff || seen[f]) continue;
-      seen[f] = true;
-      var si = SIDX[f.charAt(0)], r = rank(f), idx = si * 15 + r;
-      counts[idx]--;
-      var w = v.slice();
-      w[si] = suitVec(P, counts, si);
-      var m = combine(P, w[0], w[1], w[2], w[3]);
-      var nb = neighbors(counts, si, r);
-      counts[idx]++;
-      res.push({ id: hand[i], face: f, m: m, nb: nb, r: r, si: si });
-    }
-    return res;
+    var P = prep(lens), masks = masksOf(hand);
+    return hand.filter(function (id) { return id !== forbid; }).map(function (id) {
+      var si = SUITS.indexOf(suit(id)), r = rank(id), rest = masks.slice();
+      rest[si] &= ~(1 << r);
+      return { id: id, m: bestSplit(P, rest).m, nb: neighbors(rest[si], r), r: r, si: si };
+    });
   }
-  function better(a, b) {
-    if (a.m !== b.m) return a.m < b.m;
-    if (a.nb !== b.nb) return a.nb < b.nb;
-    if (a.r !== b.r) return a.r < b.r;
-    return a.si < b.si;
+  /* Die unwichtigste daraus (undefined bei leerer Liste) */
+  function worstOf(scores) {
+    return scores.sort(function (a, b) { return a.m - b.m || a.nb - b.nb || a.r - b.r || a.si - b.si; })[0];
   }
   /* Unwichtigste Karte (ID aus der Hand) – ohne die Karte `forbid`. null, wenn nichts ablegbar ist. */
   function worstCard(hand, lens, forbid) {
-    var sc = discardScores(hand, lens, forbid), best = null;
-    for (var i = 0; i < sc.length; i++) if (!best || better(sc[i], best)) best = sc[i];
-    return best ? best.id : null;
+    var worst = worstOf(discardScores(hand, lens, forbid));
+    return worst ? worst.id : null;
   }
 
   /* Reihen der Hand nach Abschnitt 4 (Backtracking) → [[IDs], …] in der Reihenfolge der (absteigenden) Längen,
    * jede Reihe aufsteigend (Ass unten zuerst bzw. oben zuletzt); null, wenn die Hand nicht komplett ist. */
   function rowsOf(hand, lens) {
-    var sl = sortLens(lens), pool = {}, i;
-    for (i = 0; i < hand.length; i++) { var f = face(hand[i]); (pool[f] || (pool[f] = [])).push(hand[i]); }
-    var rows = [];
+    var sl = sortLens(lens), free = masksOf(hand), rows = [];
+    /* key = Farbe·16 + Anfang: gleich lange Reihen nur in einer Reihenfolge probieren */
     function rec(j, minKey) {
       if (j === sl.length) return true;
-      var L = sl[j], mk = j > 0 && sl[j - 1] === L ? minKey : 0;
-      for (var si = 0; si < 4; si++) {
-        for (var st = 1; st <= 15 - L; st++) {
-          var key = si * 16 + st;
-          if (key < mk) continue;
-          var fs = [], ok = true;
-          for (var q = 0; q < L; q++) {
-            var ff = SUITS[si] + posRank(st + q);
-            if (!pool[ff] || !pool[ff].length) { ok = false; break; }
-            fs.push(ff);
-          }
-          if (!ok) continue;
-          var row = fs.map(function (x) { return pool[x].shift(); });
-          rows.push(row);
-          if (rec(j + 1, key)) return true;
-          rows.pop();
-          for (q = row.length - 1; q >= 0; q--) pool[fs[q]].unshift(row[q]);
-        }
+      var L = sl[j];
+      for (var key = j > 0 && sl[j - 1] === L ? minKey : 0; key < 64; key++) {
+        var si = key >> 4, st = key & 15, row = rowMask(st, L);
+        if (st < 1 || st > 15 - L || (free[si] & row) !== row) continue;
+        free[si] ^= row;
+        rows.push(rowCards(si, st, L));
+        if (rec(j + 1, key)) return true;
+        rows.pop();
+        free[si] ^= row;
       }
       return false;
     }
-    return rec(0, 0) ? rows.map(function (r) { return r.slice(); }) : null;
+    return rec(0, 0) ? rows : null;
   }
   /* Rest einer Hand ohne die Karten in rows (Handreihenfolge). */
   function restOf(hand, rows) {
-    var used = {};
-    rows.forEach(function (r) { r.forEach(function (c) { if (c) used[c] = true; }); });
-    return hand.filter(function (c) { return !used[c]; });
+    return hand.filter(function (c) { return !rows.some(function (row) { return row.indexOf(c) >= 0; }); });
   }
 
   /* Beste Verteilung für die Spielhilfe: {missing, rows:[[ID | null (Lücke)], …], rest:[IDs]}. */
   function planOf(hand, lens) {
-    var P = prep(lens), counts = countsOf(hand), v = vecsOf(P, counts);
-    var best = 99, bt = null, i;
-    for (i = 0; i < P.asg.length; i++) {
-      var a = P.asg[i], d = v[0][a[0]] + v[1][a[1]] + v[2][a[2]] + v[3][a[3]];
-      if (d < best) { best = d; bt = a; }
-    }
-    if (!bt || best >= 99) return { missing: best, rows: [], rest: hand.slice() };
-    var pool = {};
-    hand.forEach(function (c) { var f = face(c); (pool[f] || (pool[f] = [])).push(c); });
-    var rows = [];
-    for (var si = 0; si < 4; si++) {
-      var sub = P.subs[bt[si]];
-      if (!sub.length) continue;
-      var tr = suitMiss(counts, si * 15, sub, true);
-      for (var j = 0; j < sub.length; j++) rows.push({ L: sub[j], si: si, st: tr.starts[j] });
-    }
-    rows.sort(function (x, y) { return y.L - x.L || x.si - y.si || x.st - y.st; });
-    // Erst die vorhandenen Karten verteilen (Reihe für Reihe), fehlende bleiben null.
-    var out = rows.map(function (x) {
-      var row = [];
-      for (var q = 0; q < x.L; q++) {
-        var f = SUITS[x.si] + posRank(x.st + q);
-        row.push(pool[f] && pool[f].length ? pool[f].shift() : null);
-      }
-      return row;
+    var P = prep(lens), masks = masksOf(hand), best = bestSplit(P, masks), plan = [];
+    best.split.forEach(function (sub, si) {
+      suitMiss(masks[si], P.subs[sub]).starts.forEach(function (st, j) { plan.push({ L: P.subs[sub][j], si: si, st: st }); });
     });
-    return { missing: best, rows: out, rest: restOf(hand, out) };
+    plan.sort(function (x, y) { return y.L - x.L || x.si - y.si || x.st - y.st; });
+    var rows = plan.map(function (x) {
+      return rowCards(x.si, x.st, x.L).map(function (c) { return hand.indexOf(c) >= 0 ? c : null; });
+    });
+    return { missing: best.m, rows: rows, rest: restOf(hand, rows) };
   }
 
   /* ================= Spiel ================= */
@@ -331,30 +231,26 @@
     opts = opts || {};
     var n = players.length;
     if (!(n >= 2 && n <= MAX_PLAYERS)) throw new Error('Naurang braucht 2 oder 3 Spieler');
-    var rng = opts.rng || defaultRng;
-    var decks = 1, elf = opts.elf !== false;
-    var deck = shuffle(fullDeck(), rng);
+    var rng = opts.rng || KC.defaultRng, elf = opts.elf !== false;
+    var deck = KC.shuffle(fullDeck(), rng);
     var ps = players.map(function (p) {
       return { name: String(p.name), bot: !!p.bot, hand: [], ready: false, last: null, took: [] };
     });
     for (var k = 0; k < HAND; k++) for (var i = 0; i < n; i++) ps[i].hand.push(deck.pop());
 
-    var by = opts.startBy, ss = opts.startSeat, start;
-    var valid = typeof ss === 'number' && ss % 1 === 0 && ss >= 0 && ss < n;
-    if (by !== 'random' && valid) {
-      if (by === 'after') start = (ss + 1) % n;
-      else { start = ss; by = by === 'loser' ? 'loser' : 'set'; }
-    } else {
-      start = pickIdx(rng, n);
+    var by = opts.startBy, start = opts.startSeat;
+    if (by === 'random' || !KC.isIndex(start, n)) {
+      start = KC.pickIdx(rng, n);
       by = 'random';
-    }
+    } else if (by === 'after') start = (start + 1) % n;
+    else if (by !== 'loser') by = 'set';
     if (elf) ps[start].hand.push(deck.pop());   // die elfte Karte: der Startspieler legt zuerst ab
     return {
       game: 'naurang',
       hand: HAND,            // Handkarten (der Startspieler mit elfter Karte hat anfangs eine mehr)
       lens: LENS.slice(),    // geforderte Reihen
-      players: ps,           // hand, last ({how:'take', card} | {how:'draw'} | null), took (zuletzt offen genommene Bilder)
-      decks: decks,          // immer 1
+      players: ps,           // hand, last ({how:'take', card} | {how:'draw'} | null), took (zuletzt offen genommene Karten)
+      decks: 1,
       cards: 52,
       elf: elf,              // der Startspieler hat eine Karte mehr bekommen und legt zuerst ab
       mixed: !!opts.mixed,
@@ -379,36 +275,30 @@
       winRows: null,         // Reihen des Siegers
       reveal: null,          // {seat, rows, rest} nach dem Sieg
       seq: 1,
-      ev: { seq: 1, t: 'deal', start: start, startBy: by, decks: decks, hand: HAND, lens: LENS.slice(), elf: elf }
+      ev: { seq: 1, t: 'deal', start: start, startBy: by, decks: 1, hand: HAND, lens: LENS.slice(), elf: elf }
     };
   }
 
   /* ---------- Hilfsfunktionen ---------- */
-  function fail(err) { return { ok: false, err: err }; }
-  function validSeat(s, seat) { return typeof seat === 'number' && seat % 1 === 0 && seat >= 0 && seat < s.players.length; }
+  function validSeat(s, seat) { return KC.isIndex(seat, s.players.length); }
   function top(s) { return s.pile.length ? s.pile[s.pile.length - 1] : null; }
   function canDraw(s) { return s.stock.length > 0 || s.pile.length > 1; }
   function canTake(s) { return s.pile.length > 0; }
   function clockSeats(s) { return s.phase === 'play' ? [s.turn] : []; }
 
-  function endTurn(s, seat) {
-    s.taken = null;
-    s.drawn = null;
-    s.turns++;
-    s.turn = (seat + 1) % s.players.length;
-    s.step = 'draw';
-  }
+  /* Karten, die der Spieler am Zug ablegen darf: alle außer der gerade offen genommenen */
+  function discardable(s) { return s.players[s.turn].hand.filter(function (c) { return c !== s.taken; }); }
 
   /* ---------- Aktionen ---------- */
   /* Fingerabdruck des Spielstands beim Umdrehen (Hände, Stapel, Ablage, wer dran ist, Bot-Gedächtnis). Wiederholt er
    * sich, dreht sich die Partie nachweislich im Kreis (ohne Mischen kehrt die Ablage in gleicher Reihenfolge zurück). */
   function fnv(str, h) {
     for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
-    return (h >>> 0).toString(36);
+    return h >>> 0;
   }
   function loopKey(s) {
     var j = JSON.stringify([s.turn, s.stock, s.pile, s.players.map(function (p) { return [p.hand, p.took]; })]);
-    return fnv(j, 2166136261) + '.' + fnv(j, 374761393);
+    return fnv(j, 2166136261).toString(36) + '.' + fnv(j, 374761393).toString(36);
   }
 
   /* Ein einzelner Schritt (ohne seq/ev). Liefert das Ereignis oder {err}. s bleibt bei Fehler unverändert. */
@@ -418,14 +308,12 @@
     if (a.t === 'draw') {
       if (s.step !== 'draw') return { err: 'Du hast schon eine Karte' };
       if (!canDraw(s)) return { err: 'Der Stapel ist leer' };
-      var flip = false;
-      if (!s.stock.length) {
+      var flip = !s.stock.length;
+      if (flip) {
         // alle offenen Karten außer der obersten ungemischt umdrehen: die unterste liegt dann oben
-        var t = s.pile.pop();
-        s.stock = s.pile.reverse();
-        s.pile = [t];
+        s.stock = s.pile.slice(0, -1).reverse();
+        s.pile = s.pile.slice(-1);
         s.flips++;
-        flip = true;
       }
       var c = s.stock.pop();
       p.hand.push(c);
@@ -453,7 +341,7 @@
       s.drawn = null;
       s.step = 'discard';
       p.last = { how: 'take', card: tc };
-      p.took.push(face(tc));
+      p.took.push(tc);
       if (p.took.length > 8) p.took.shift();
       return { t: 'take', seat: seat, card: tc };
     }
@@ -462,38 +350,35 @@
       if (s.step !== 'discard') return { err: s.step === 'draw' ? 'Erst ziehen oder die offene Karte nehmen' : 'Drück „Fertig“' };
       var card = a.card;
       if (typeof card !== 'string' || p.hand.indexOf(card) < 0) return { err: 'Karte nicht auf der Hand' };
-      if (s.taken && face(card) === face(s.taken)) return { err: 'Die genommene Karte darfst du nicht gleich wieder ablegen' };
+      if (card === s.taken) return { err: 'Die genommene Karte darfst du nicht gleich wieder ablegen' };
       p.hand.splice(p.hand.indexOf(card), 1);
       s.pile.push(card);
-      var ti = p.took.indexOf(face(card));
-      if (ti >= 0) p.took.splice(ti, 1);
+      p.took = p.took.filter(function (c) { return c !== card; });
+      s.taken = null;
+      s.drawn = null;
       var dev = { t: 'discard', seat: seat, card: card };
       if (rowsOf(p.hand, s.lens)) {
         s.step = 'finish';
-        s.taken = null;
-        s.drawn = null;
         dev.complete = true;
-        dev.next = seat;
-        return dev;
+      } else {
+        s.step = 'draw';
+        s.turn = (seat + 1) % s.players.length;
+        s.turns++;
       }
-      endTurn(s, seat);
       dev.next = s.turn;
       return dev;
     }
 
     if (a.t === 'finish') {
-      if (s.step !== 'finish') return { err: 'Deine Reihen sind noch nicht komplett' };
-      var rows = rowsOf(p.hand, s.lens);
+      var rows = s.step === 'finish' && rowsOf(p.hand, s.lens);
       if (!rows) return { err: 'Deine Reihen sind noch nicht komplett' };
-      var rest = restOf(p.hand, rows);
       s.phase = 'over';
       s.winner = seat;
-      s.loser = null;
       s.turn = -1;
       s.turns++;
       s.winRows = rows;
-      s.reveal = { seat: seat, rows: rows.map(function (r) { return r.slice(); }), rest: rest.slice() };
-      return { t: 'finish', seat: seat, rows: rows.map(function (r) { return r.slice(); }), rest: rest, over: true, winner: seat };
+      s.reveal = { seat: seat, rows: rows, rest: restOf(p.hand, rows) };
+      return Object.assign({ t: 'finish' }, s.reveal, { over: true, winner: seat });
     }
 
     return { err: 'Ungültige Aktion' };
@@ -506,8 +391,7 @@
     if (seat !== s.turn) return fail('Du bist nicht dran');
 
     if (a.t === 'auto') {
-      // Zeitablauf (Abschnitt 3): den ganzen restlichen Zug auf einmal – ziehen/nehmen, ablegen und bei kompletter
-      // Hand „Fertig“. Ein Aufruf = ein Zeitablauf; ev = letzter Schritt, die früheren stehen in ev.steps.
+      // Zeitablauf: den ganzen restlichen Zug auf einmal; ev = letzter Schritt, die früheren stehen in ev.steps.
       var steps = [], turns = s.turns, x, e;
       while (s.phase === 'play' && s.turn === seat && s.turns === turns && (x = autoStep(s, seat))) {
         e = doStep(s, seat, x);
@@ -524,13 +408,11 @@
     if (ev.err) return fail(ev.err);
     return bump(s, ev);
   }
-  /* Wie bump, merkt sich aber den Beginn jedes Zugs (s.turnSeq): ziehen → ablegen → „Fertig“ ist EIN Zug. */
+  /* Wie KC.commit, merkt sich aber den Beginn jedes Zugs (s.turnSeq). */
   function bump(s, ev) {
-    s.seq++;
-    ev.seq = s.seq;
-    s.ev = ev;
+    var done = KC.commit(s, ev);
     if (s.phase !== 'play' || ev.t === 'discard' && !ev.complete) s.turnSeq = s.seq;
-    return { ok: true };
+    return done;
   }
 
   /* ---------- Abfragen ---------- */
@@ -556,7 +438,7 @@
       o.canDiscard = true;
       o.locked = s.taken;
       o.drawn = s.drawn;
-      o.discardable = hand.filter(function (c) { return !s.taken || face(c) !== face(s.taken); });
+      o.discardable = discardable(s);
     } else if (s.step === 'finish') {
       o.canFinish = true;
     }
@@ -570,9 +452,7 @@
       if (canDraw(s)) acts.push({ t: 'draw' });
       if (canTake(s)) acts.push({ t: 'take' });
     } else if (s.step === 'discard') {
-      s.players[seat].hand.forEach(function (c) {
-        if (!s.taken || face(c) !== face(s.taken)) acts.push({ t: 'discard', card: c });
-      });
+      discardable(s).forEach(function (c) { acts.push({ t: 'discard', card: c }); });
     } else if (s.step === 'finish') acts.push({ t: 'finish' });
     return acts;
   }
@@ -580,11 +460,8 @@
   /* Sicht eines Spielers: eigene Hand ja, fremde Hände und Stapel nie (außer der Hand des Siegers nach dem Ende).
    * seat = -1: Zuschauer. */
   function viewFor(s, seat) {
-    var ev = JSON.parse(JSON.stringify(s.ev));
-    var hide = function (e) { if (e && e.t === 'draw' && e.seat !== seat) delete e.card; };
-    hide(ev);
-    if (ev && ev.steps) ev.steps.forEach(hide);
-    var over = s.phase === 'over';
+    var ev = clone(s.ev), over = s.phase === 'over';
+    [ev].concat(ev.steps || []).forEach(function (e) { if (e.t === 'draw' && e.seat !== seat) delete e.card; });
     return {
       game: 'naurang',
       phase: s.phase,
@@ -610,7 +487,7 @@
       winner: s.winner,
       loser: s.loser,
       draw: !!s.draw,
-      reveal: s.reveal ? JSON.parse(JSON.stringify(s.reveal)) : null,
+      reveal: clone(s.reveal),
       seq: s.seq,
       ev: ev,
       players: s.players.map(function (p, i) {
@@ -620,7 +497,7 @@
           n: p.hand.length,
           hand: i === seat || (over && i === s.winner) ? p.hand.slice() : null,
           ready: p.ready,
-          last: p.last ? JSON.parse(JSON.stringify(p.last)) : null
+          last: clone(p.last)
         };
       }),
       my: validSeat(s, seat) ? options(s, seat) : null
@@ -631,109 +508,79 @@
   /* Senkt die offene Karte die Zahl der fehlenden Karten (beste Ablage danach, ohne die genommene)? */
   function takeHelps(s, hand, t) {
     var now = missing(hand, s.lens);
-    if (now === 0) return false;
-    var h2 = hand.concat([t]), sc = discardScores(h2, s.lens, t), best = 99;
-    for (var i = 0; i < sc.length; i++) if (sc[i].m < best) best = sc[i].m;
-    return best < now;
+    return discardScores(hand.concat([t]), s.lens, t).some(function (x) { return x.m < now; });
   }
   function drawStep(s, seat) {
     var t = top(s);
-    if (t && takeHelps(s, s.players[seat].hand, t)) return { t: 'take' };
-    if (canDraw(s)) return { t: 'draw' };
-    return canTake(s) ? { t: 'take' } : null;
+    if (t && (!canDraw(s) || takeHelps(s, s.players[seat].hand, t))) return { t: 'take' };
+    return canDraw(s) ? { t: 'draw' } : null;
   }
 
   /* Sicherheitsnetz gegen Endlosschleifen. Ohne Mischen kehrt die Ablage in derselben Reihenfolge zurück; mit festen
    * Regeln kann so dieselbe Karte immer beim Falschen landen und die Partie endet nie.
    *  - Bots: ab STALL_FLIPS Umdrehungen wählen sie unter gleich guten Ablagekarten per Prüfsumme aus seq, Platz und
-   *    Bild (gleicher Zustand → gleicher Zug, kein Zufallsgenerator); ab STALL_FLIPS2 Umdrehungen geben sie jeden
+   *    Karte (gleicher Zustand → gleicher Zug, kein Zufallsgenerator); ab STALL_FLIPS2 Umdrehungen geben sie jeden
    *    dritten Zug auch eine Karte her, die eine Lücke mehr kostet.
    *  - Automatik (Zeitablauf eines Menschen): hält sich streng an Abschnitt 4 (worstCard). Erst wenn sich der
    *    Spielstand beim Umdrehen nachweislich wiederholt hat (s.stall, siehe loopKey) – die Partie also sonst nie
    *    enden würde –, greift dasselbe Netz wie bei den Bots. */
   var STALL_FLIPS = 3, STALL_FLIPS2 = 6;
-  function mix(seq, seat, f) {
-    var h = 2166136261 ^ (seq * 977 + seat * 131);
-    for (var i = 0; i < f.length; i++) { h ^= f.charCodeAt(i); h = Math.imul(h, 16777619); }
+  function mix(s, seat, str) {
+    var h = fnv(str, 2166136261 ^ (s.seq * 977 + seat * 131));
     h ^= h >>> 15; h = Math.imul(h, 2246822507); h ^= h >>> 13;
     return h >>> 0;
   }
   function chooseDiscard(s, seat, bot) {
     var sc = discardScores(s.players[seat].hand, s.lens, s.taken);
     if (!sc.length) return null;
-    var i, best = null, bm = 99;
-    for (i = 0; i < sc.length; i++) if (sc[i].m < bm) bm = sc[i].m;
-    if (bot ? (s.flips || 0) >= STALL_FLIPS : s.stall) {
-      var lim = bm;
-      if ((bot ? s.flips >= STALL_FLIPS2 : true) && bm > 0 && mix(s.seq, seat, '#') % 3 === 0) lim = bm + 1;
-      var hb = -1;
-      for (i = 0; i < sc.length; i++) {
-        if (sc[i].m > lim) continue;
-        var hv = mix(s.seq, seat, sc[i].face);
-        if (hv > hb) { hb = hv; best = sc[i]; }
-      }
-      return best.id;
+    if (bot ? s.flips >= STALL_FLIPS : s.stall) {
+      var lim = Math.min.apply(null, sc.map(function (x) { return x.m; }));
+      if ((!bot || s.flips >= STALL_FLIPS2) && lim > 0 && mix(s, seat, '#') % 3 === 0) lim++;
+      return KC.minBy(sc.filter(function (x) { return x.m <= lim; }), function (x) { return -mix(s, seat, x.id); }).id;
     }
-    var bd = 0;
-    for (i = 0; i < sc.length; i++) {
-      var x = sc[i];
-      if (x.m !== bm) continue;
-      var dx = bot ? danger(s, seat, x.face) : 0;
-      if (!best || dx < bd || (dx === bd && better(x, best))) { best = x; bd = dx; }
-    }
-    return best.id;
+    if (bot) sc.forEach(function (x) { x.nb += 100 * danger(s, seat, x.id); });   // Gefahr zählt vor den Nachbarn
+    return worstOf(sc).id;
   }
 
   /* Nächster Einzelschritt der Automatik (Abschnitt 3): offene Karte nehmen, wenn sie hilft, sonst ziehen;
    * unwichtigste Karte ablegen (worstCard); Hand komplett → „Fertig“. Nur für den Platz am Zug, sonst null. */
-  function autoStep(s, seat) {
-    if (s.phase !== 'play' || !validSeat(s, seat) || seat !== s.turn) return null;
+  function nextStep(s, seat, bot) {
+    if (clockSeats(s).indexOf(seat) < 0) return null;
     if (s.step === 'finish') return { t: 'finish' };
     if (s.step === 'draw') return drawStep(s, seat);
-    var c = chooseDiscard(s, seat, false);
+    var c = chooseDiscard(s, seat, bot);
     return c ? { t: 'discard', card: c } : null;
   }
-  /* Zug bei Zeitablauf: {t:'auto'} spielt den ganzen restlichen Zug (net.js ruft autoAction pro Zeitablauf genau
-   * einmal); im Schritt 'finish' einfach {t:'finish'}. Nur für den Platz am Zug, sonst null. */
+  function autoStep(s, seat) { return nextStep(s, seat, false); }
+  /* Bot: wie die Automatik, mit etwas Gedächtnis beim Ablegen (deterministisch, rng wird nicht gebraucht). */
+  function botAction(s, seat) { return nextStep(s, seat, true); }
+  /* Zug bei Zeitablauf (siehe oben). Nur für den Platz am Zug, sonst null. */
   function autoAction(s, seat) {
-    if (s.phase !== 'play' || !validSeat(s, seat) || seat !== s.turn) return null;
-    if (s.step === 'finish') return { t: 'finish' };
-    if (s.step === 'draw' && !canDraw(s) && !canTake(s)) return null;
-    return { t: 'auto' };   // die eigentliche Wahl trifft applyAction Schritt für Schritt mit autoStep
+    if (clockSeats(s).indexOf(seat) < 0) return null;
+    return { t: s.step === 'finish' ? 'finish' : 'auto' };
   }
 
   /* Gefahr einer Ablagekarte für den nächsten Spieler: passt sie zu dem, was er zuletzt offen genommen hat? */
   function danger(s, seat, f) {
-    var nx = s.players[(seat + 1) % s.players.length], si = f.charAt(0), r = rank(f), v = 0;
-    (nx.took || []).forEach(function (g) {
-      if (g.charAt(0) !== si) return;
-      var d = dist(r, rank(g));
+    var v = 0;
+    s.players[(seat + 1) % s.players.length].took.forEach(function (g) {
+      var d = suit(g) === suit(f) ? dist(rank(f), rank(g)) : 99;
       if (d <= 1) v += 2; else if (d === 2) v += 1;
     });
     return v;
   }
-  /* Bot: Schritt für Schritt wie die Automatik, mit etwas Gedächtnis beim Ablegen (deterministisch, rng wird nicht
-   * gebraucht). */
-  function botAction(s, seat) {
-    if (s.phase !== 'play' || !validSeat(s, seat) || seat !== s.turn) return null;
-    if (s.step === 'finish') return { t: 'finish' };
-    if (s.step === 'draw') return drawStep(s, seat);
-    var c = chooseDiscard(s, seat, true);
-    return c ? { t: 'discard', card: c } : null;
-  }
-
   /* Keine Tauschphase – nur der Vollständigkeit halber (gleiche Schnittstelle wie KarmaEngine). */
   function startPlay() { return fail('Keine Tauschphase'); }
 
   return {
     id: 'naurang',
-    SUITS: SUITS, DECKS: DECKS, DECK_OPTS: DECK_OPTS, HAND: HAND, LENS: LENS, MAX_PLAYERS: MAX_PLAYERS,
-    rank: rank, suit: suit, face: face, isJoker: isJoker, isRedJoker: isRedJoker, isBlackJoker: isBlackJoker,
-    fullDeck: fullDeck, buildDeck: buildDeck, cardsOf: cardsOf,
-    decksFor: decksFor, deckFor: deckFor, deckOk: deckOk, maxPlayers: maxPlayers,
+    DECK_OPTS: DECK_OPTS, HAND: HAND, LENS: LENS, MAX_PLAYERS: MAX_PLAYERS,
+    rank: rank, suit: suit, face: face, isJoker: none, isRedJoker: none, isBlackJoker: none,
+    fullDeck: fullDeck, buildDeck: fullDeck, cardsOf: cardsOf,
+    decksFor: oneDeck, deckFor: oneDeck, deckOk: deckOk, maxPlayers: maxPlayers,
     createGame: createGame, applyAction: applyAction, viewFor: viewFor, options: options,
     legalActions: legalActions, clockSeats: clockSeats, botAction: botAction, autoAction: autoAction, autoStep: autoStep,
     startPlay: startPlay, STALL_FLIPS: STALL_FLIPS, STALL_FLIPS2: STALL_FLIPS2,
-    rowsOf: rowsOf, missing: missing, worstCard: worstCard, planOf: planOf
+    rowsOf: rowsOf, missing: missing, worstCard: worstCard, planOf: planOf, danger: danger
   };
 });

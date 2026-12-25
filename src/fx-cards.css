@@ -5,18 +5,17 @@
  * Die Karte schneidet alles ab (overflow: hidden). Bewegt werden nur translate, rotate, scale und opacity –
  * transform und opacity der Karten gehören Juice. Alles hängt an html.fx-1 / html.fx-2. */
 
-/* ---------- Farben je Kartensatz: helle Karten mischen dunkelnd (multiply), dunkle aufhellend (screen) ---------- */
+/* ---------- Farben je Kartensatz: auf hellen Karten dunkelnde Farben, auf dunklen leuchtende ----------
+ * Halbdurchsichtig statt mix-blend-mode: eine Mischschicht je Karte kostet pro Bild einen eigenen Grafik-Durchgang. */
 html.fx-1, html.fx-2 {
-  --fxc-bl: multiply;
-  --fxc-r1: #ff9fbd; --fxc-r2: #ffcf8f; --fxc-r3: #f6ee8e; --fxc-r4: #a4efb6; --fxc-r5: #96dcff; --fxc-r6: #c4adff;
-  --fxc-f1: rgba(96, 150, 240, .78); --fxc-f2: rgba(180, 130, 240, .55); --fxc-f3: rgba(90, 200, 225, .66);
+  --fxc-r1: rgba(255, 0, 73, .38); --fxc-r2: rgba(255, 141, 0, .44); --fxc-r3: rgba(235, 210, 0, .44); --fxc-r4: rgba(0, 204, 46, .36); --fxc-r5: rgba(0, 165, 232, .41); --fxc-r6: rgba(72, 0, 232, .32);
+  --fxc-f1: rgba(0, 84, 210, .49); --fxc-f2: rgba(102, 0, 204, .27); --fxc-f3: rgba(0, 165, 190, .43);
   --fxc-shade: rgba(20, 14, 40, .2);
   --fxc-a-foil: .55; --fxc-a-holo: .5; --fxc-a-poly: .55;
 }
 html.fx-1[data-cards="onyx"], html.fx-2[data-cards="onyx"], html.fx-1[data-cards="schwarz"], html.fx-2[data-cards="schwarz"] {
-  --fxc-bl: screen;
-  --fxc-r1: #a81f55; --fxc-r2: #a8601a; --fxc-r3: #8f8a16; --fxc-r4: #1c8a4c; --fxc-r5: #1a6fae; --fxc-r6: #5a36b8;
-  --fxc-f1: rgba(80, 130, 220, .6); --fxc-f2: rgba(140, 90, 210, .42); --fxc-f3: rgba(60, 160, 190, .5);
+  --fxc-r1: rgba(255, 47, 129, .66); --fxc-r2: rgba(255, 146, 39, .66); --fxc-r3: rgba(255, 246, 39, .56); --fxc-r4: rgba(52, 255, 140, .54); --fxc-r5: rgba(38, 163, 255, .68); --fxc-r6: rgba(125, 75, 255, .72);
+  --fxc-f1: rgba(93, 151, 255, .52); --fxc-f2: rgba(170, 109, 255, .35); --fxc-f3: rgba(81, 215, 255, .37);
   --fxc-shade: rgba(0, 0, 0, .34);
   --fxc-a-foil: .5; --fxc-a-holo: .36; --fxc-a-poly: .46;
 }
@@ -32,7 +31,7 @@ html.fx-1 .card > .fxc-o, html.fx-2 .card > .fxc-o { display: block; position: a
  * und wird nur verschoben (translate) – so wandert der Schimmer, ohne dass die Karte neu gemalt wird. */
 html:not(.fx-0) .fxc-foil::before, html:not(.fx-0) .fxc-holo::before, html:not(.fx-0) .fxc-poly::before,
 html:not(.fx-0) .hc.tr .fxc-o::before, html:not(.fx-0) .hc.rk-ok .fxc-o::before, html:not(.fx-0) .fxc-poly::after {
-  content: ""; display: block; left: -100%; top: -100%; width: 300%; height: 300%; mix-blend-mode: var(--fxc-bl);
+  content: ""; display: block; left: -100%; top: -100%; width: 300%; height: 300%;
   translate: calc(var(--fxc-px) * -11%) calc(var(--fxc-py) * -11%);
 }
 html:not(.fx-0) .fxc-foil::before {

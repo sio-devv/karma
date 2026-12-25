@@ -2,12 +2,17 @@
 import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync, readdirSync } from 'node:fs';
 const src = new URL('./src/', import.meta.url);
 const read = f => readFileSync(new URL(f, src), 'utf8');
+// Kommentare, Einrückung und Leerzeilen bleiben in src/ – die Spieler laden sie nicht mit (rund ein Viertel weniger).
+// Am Code selbst ändert sich nichts. Zeilenweise: mehrzeilige Template-Strings (`…`) in src/ deshalb vermeiden.
+const trim = s => s.replace(/^[ \t]+|[ \t]+$/gm, '').replace(/\n{2,}/g, '\n');
+const css = s => trim(s.replace(/\/\*[\s\S]*?\*\//g, ''));
+const js = s => trim(s.replace(/^[ \t]*(\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*|\/\/.*)$/gm, ''));
 let html = read('index.html');
 let n = 0;
-html = html.replace(/<link\s+rel="stylesheet"\s+href="([^"]+)"\s*\/?>/g, (m, f) => { n++; return '<style>\n' + read(f) + '\n</style>'; });
+html = html.replace(/<link\s+rel="stylesheet"\s+href="([^"]+)"\s*\/?>/g, (m, f) => { n++; return '<style>\n' + css(read(f)) + '\n</style>'; });
 html = html.replace(/<script\s+src="([^"]+)"\s*><\/script>/g, (m, f) => {
   if (/^https?:/.test(f)) throw new Error('Externe Skripte sind nicht erlaubt: ' + f);
-  n++; return '<script>\n' + read(f).replace(/<\/script/gi, '<\\/script') + '\n</script>';
+  n++; return '<script>\n' + js(read(f)).replace(/<\/script/gi, '<\\/script') + '\n</script>';
 });
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
 html = html.replace('__BUILD__', stamp);

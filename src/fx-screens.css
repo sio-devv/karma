@@ -6,13 +6,11 @@
 .screen[data-fxs-out] { display: flex !important; pointer-events: none !important; z-index: 3; will-change: transform, opacity; transform-origin: 50% 42%; }
 .screen[data-fxs-out] * { pointer-events: none !important; }
 .screen[data-fxs-out="grid"] { display: grid !important; grid-template-columns: var(--fxs-gc); grid-template-rows: var(--fxs-gr); column-gap: var(--fxs-gap); justify-content: var(--fxs-jc); padding-left: var(--fxs-pl); padding-right: var(--fxs-pr); }
-html.fx-0 .screen[data-fxs-out] { display: none !important; }
 /* Die vorhandene Staffel (stgin) schweigt: Der Einzug kommt mit Feder aus fx-screens.js */
 html:not(.fx-0) :is(#start, #lobby, #connect).enter :is(.start-hero, .start-btns > .btn, .start-icons, .game-banner, .code-card, .seat-box, #lobbyOpts, #lobbyDesign, #lobbyPlay, .foot, .con-box) { animation: none !important; }
 /* Lichtblitz in der Tischfarbe, wenn es an den Tisch geht */
 .fxs-bloom { position: fixed; left: 50%; top: 46%; width: 130vmax; height: 130vmax; margin: -65vmax 0 0 -65vmax; z-index: 57; pointer-events: none; opacity: 0; border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(255, 255, 255, .5), rgba(var(--acc), .42) 22%, rgba(var(--acc), .14) 50%, rgba(var(--acc), 0) 72%); mix-blend-mode: screen; will-change: transform, opacity; }
-html.fx-0 .fxs-bloom { display: none; }
+  background: radial-gradient(closest-side, rgba(255, 255, 255, .5), rgba(var(--acc), .42) 22%, rgba(var(--acc), .14) 50%, rgba(var(--acc), 0) 72%); will-change: transform, opacity; }
 
 /* ---------- 2. Startseite: Dauer-Leben ---------- */
 /* eine Welle läuft alle paar Sekunden durch die Buchstaben (scale – das Wiegen aus fx-ui nutzt translate und rotate) */
@@ -35,12 +33,10 @@ html:not(.fx-0) .fxs-cl { transform-origin: 50% 70%; animation: fxs-cl-in .44s c
 @keyframes fxs-cl-in { 0% { opacity: 0; translate: 0 -.55em; scale: 2.1; rotate: -14deg; } 45% { opacity: 1; } }
 /* Plätze: wer beitritt, springt von oben herein und federt nach; danach wippen alle leicht versetzt */
 html:not(.fx-0) .seat.pop .av { animation: fxs-avin .66s cubic-bezier(.3, 1.2, .4, 1) backwards; }
-html.fx-2:not(.fx-lite) .seat .av { animation: fxs-bob 3.8s ease-in-out infinite; }
-html.fx-2:not(.fx-lite) .seat.pop .av { animation: fxs-avin .66s cubic-bezier(.3, 1.2, .4, 1) backwards, fxs-bob 3.8s ease-in-out .66s infinite; }
-html.fx-2:not(.fx-lite) .seat:nth-child(3n+2) .av { animation-delay: 0s, -1.3s; animation-duration: .66s, 4.3s; }
-html.fx-2:not(.fx-lite) .seat:nth-child(3n) .av { animation-delay: 0s, -2.5s; animation-duration: .66s, 3.4s; }
-html.fx-2:not(.fx-lite) .seat:not(.pop):nth-child(3n+2) .av { animation-delay: -1.3s; animation-duration: 4.3s; }
-html.fx-2:not(.fx-lite) .seat:not(.pop):nth-child(3n) .av { animation-delay: -2.5s; animation-duration: 3.4s; }
+html.fx-2:not(.fx-lite) .seat .av { animation: fxs-bob var(--fxs-t, 3.8s) ease-in-out var(--fxs-d, 0s) infinite; }
+html.fx-2:not(.fx-lite) .seat.pop .av { animation: fxs-avin .66s cubic-bezier(.3, 1.2, .4, 1) backwards, fxs-bob var(--fxs-t, 3.8s) ease-in-out var(--fxs-d, .66s) infinite; }
+.seat:nth-child(3n+2) { --fxs-t: 4.3s; --fxs-d: -1.3s; }
+.seat:nth-child(3n) { --fxs-t: 3.4s; --fxs-d: -2.5s; }
 @keyframes fxs-avin {
   0% { opacity: 0; translate: 0 -46px; scale: .3 .5; rotate: -24deg; animation-timing-function: cubic-bezier(.5, 0, .9, .5); }
   42% { opacity: 1; translate: 0 4px; scale: 1.22 .78; rotate: 4deg; animation-timing-function: ease-out; }

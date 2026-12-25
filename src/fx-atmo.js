@@ -19,7 +19,7 @@
 
   /* ---------- Ebenen ---------- */
   /* hinten: direkt über dem Tischbild (#app::before), unter allen Bildschirmen. Kein eigener Stapel-Kontext,
-   * damit mix-blend-mode der Kinder wirklich mit dem Tischbild mischt. */
+   * kein mix-blend-mode: jede Mischschicht zwingt die Grafik, den Bildschirm pro Bild noch einmal zusammenzusetzen. */
   var back = el('div', 'fxa-back'), top = el('div', 'fxa-top');
   var cv = el('canvas', 'fxa-gl'), nogl = el('div', 'fxa-nogl');
   var spot = el('div', 'fxa-spot'), vig = el('div', 'fxa-vig');
@@ -53,6 +53,11 @@
       clamp(r * (.299 - .300 * co + 1.25 * si) + g * (.587 - .588 * co - 1.05 * si) + b * (.114 + .886 * co - .203 * si), 0, 1)
     ];
   }
+  /* mittlerer Farbton der Tischbilder (gemessen), darauf rechnet der Shader das Licht am Spieltisch */
+  var TONE = {
+    stahl: [.28, .26, .23], hof: [.53, .44, .34], nacht: [.15, .18, .22], boss: [.14, .3, .19], datscha: [.79, .68, .55],
+    teehaus: [.35, .11, .09], suzani: [.8, .66, .55], drachen: [.84, .66, .48], ruhig: [.88, .83, .77], dunkel: [.15, .12, .09]
+  };
   var light = false;                       /* heller Tisch (ruhig)? Dann dunkler Staub, zarte Vignette */
   /* vier Farben: Schatten, Grund, Akzent, Glanz */
   var NP = 12, pal = new Float32Array(NP), palT = new Float32Array(NP), palReady = false;
@@ -161,7 +166,7 @@
       deriv ? '#extension GL_OES_standard_derivatives : enable' : '',
       '#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif',
       'uniform vec2 uRes,uOff;uniform float uT,uSpin,uZoom,uHeat,uJoy,uPlay,uTurn,uAmp,uGrain,uSeed,uCalm;',
-      'uniform vec3 uA,uB,uC,uD,uFl;uniform vec4 uRip[4];',
+      'uniform vec3 uA,uB,uC,uD,uFl,uTone;uniform vec4 uRip[4];',
       'float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}',
       'float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}',
       'void main(){',
@@ -206,15 +211,20 @@
       ' float rl=length(raw);',
       /* Menü: gemalte Farbe mit Vignette */
       ' vec3 paint=c*(1.-.34*smoothstep(.26,.64,rl))*(1.-.22*uCalm)+cr+fl;',
-      /* Spieltisch: Lichtkarte für soft-light – 0.5 lässt den Tisch, wie er ist; darüber Licht, darunter Schatten */
+      /* Spieltisch: Lichtkarte – 0.5 lässt den Tisch, wie er ist; darüber Licht, darunter Schatten */
       ' float lf=s*.6+far*.4;',
       ' vec3 lt=vec3(.5)+(lf-.5)*uAmp+(c-lm)*.4+cr*1.5+fl*.9;',
       ' lt-=.1*smoothstep(.2,.62,rl);',
       ' lt+=uTurn*.1*smoothstep(.02,-.44,raw.y)*vec3(1.,.9,.72)-(1.-uTurn)*.02;',   /* ich bin dran: warmes Licht von unten */
-      ' c=mix(paint,lt,uPlay);',
       /* Filmkorn (lebt mit) und Dithering gegen Farbstufen */
-      ' c+=(hash(gl_FragCoord.xy+uSeed)-.5)*uGrain+(ign(gl_FragCoord.xy)-.5)*(2./255.);',
-      ' gl_FragColor=vec4(c,1.);}'
+      ' float gr=(hash(gl_FragCoord.xy+uSeed)-.5)*uGrain,di=(ign(gl_FragCoord.xy)-.5)*(2./255.);',
+      ' if(uPlay<.5){gl_FragColor=vec4(paint+gr+di,1.);return;}',
+      /* Die Lichtkarte wirkt wie „soft-light“, ausgerechnet für den mittleren Farbton des Tischs (uTone) und als
+       * gewöhnliche halbdurchsichtige Farbe ausgegeben: dl = gewünschte Änderung, al = kleinste Deckkraft dafür */
+      ' vec3 li=(lt+gr)*2.-1.,tn=uTone;',
+      ' vec3 dl=li*mix(tn*(1.-tn),sqrt(tn)-tn,step(0.,li));',
+      ' vec3 mm=max(-dl/tn,dl/(1.-tn));float al=clamp(max(mm.r,max(mm.g,mm.b)),0.,1.);',
+      ' gl_FragColor=vec4(clamp(dl+al*tn+di,0.,1.),al);}'
     ].join('\n');
   }
   function sh(type, src) {
@@ -234,7 +244,7 @@
   function initGL() {
     if (glFail) return false;
     try {
-      var o = { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power', preserveDrawingBuffer: false };
+      var o = { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power', preserveDrawingBuffer: false };
       gl = gl || cv.getContext('webgl', o) || cv.getContext('experimental-webgl', o);
       if (!gl) throw new Error('kein WebGL');
       var iter = FX.power() > 1 ? 5 : 4, deriv = !!gl.getExtension('OES_standard_derivatives');
@@ -245,7 +255,7 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);   /* ein großes Dreieck */
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      ['uRes', 'uOff', 'uT', 'uSpin', 'uZoom', 'uHeat', 'uJoy', 'uPlay', 'uTurn', 'uCalm', 'uAmp', 'uGrain', 'uSeed', 'uA', 'uB', 'uC', 'uD', 'uFl', 'uRip'].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
+      ['uRes', 'uOff', 'uT', 'uSpin', 'uZoom', 'uHeat', 'uJoy', 'uPlay', 'uTurn', 'uCalm', 'uAmp', 'uGrain', 'uSeed', 'uA', 'uB', 'uC', 'uD', 'uFl', 'uTone', 'uRip'].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
       lost = false; dirty = true;
       back.classList.add('fxa-hasgl');
       return true;
@@ -278,14 +288,17 @@
 
   /* ---------- Schleife ----------
    * Ruhig fließend: 30 Bilder/s (am Tisch 24; Stufe 1: 20 bzw. 15). Solange etwas passiert (Welle, Schwung, Flamme,
-   * Sieg, Parallaxe): jedes Bild. Versteckter Tab und Stufe 0: schläft. Bremse (fx-lite): ein stehendes Bild. */
-  var looping = false, accT = 0, lastNow = 0, drew = false, ema = 0, emaN = 0, slow = 0, fast = 0, raises = 0, fpsT = 0, fpsN = 0;
+   * Sieg, Parallaxe): jedes Bild. Dazwischen macht die Schleife ein Nickerchen (nap), statt bei jedem Bild des
+   * Geräts aufzuwachen. Versteckter Tab und Stufe 0: schläft. Bremse (fx-lite): ein stehendes Bild. */
+  var looping = false, nap = 0, paintAt = 0, lastNow = 0, drew = false, ema = 0, emaN = 0, slow = 0, fast = 0, raises = 0, fpsT = 0, fpsN = 0;
+  function wakeUp() { clearTimeout(nap); nap = 0; FX.tick(frame); }
   function start() {
+    if (nap && busy()) wakeUp();
     if (looping || !FX.power() || doc.visibilityState === 'hidden') return;
     if (play && FX.lite()) return;           /* am Tisch ruht der Wirbel dann ganz (per CSS ausgeblendet) */
     if (!ready()) return;
     if (FX.lite()) { if (dirty) { update(0); draw(); } return; }
-    looping = true; accT = 1; lastNow = 0; drew = false;
+    looping = true; paintAt = lastNow = 0; drew = false;
     FX.tick(frame);
   }
   /* Programm passend zur Stufe bereit (Stufe 1 rechnet eine Verbiege-Runde weniger) und Leinwand in der richtigen Größe? */
@@ -320,11 +333,11 @@
       }
     }
     lastNow = now; drew = false;
-    accT += dt;
     var step = busy() ? 0 : play ? (p > 1 ? 1 / 24.5 : 1 / 15.5) : (p > 1 ? 1 / 31 : 1 / 21);
-    if (accT < step) return;
-    var d = Math.min(accT, .12);
-    accT = 0;
+    var d = paintAt ? (now - paintAt) / 1000 : .12, rest = (step - d) * 1000 - 4;
+    if (d < step) { if (rest > 4) { lastNow = 0; nap = setTimeout(wakeUp, rest); return false; } return; }
+    paintAt = now;
+    d = Math.min(d, .12);
     update(d);
     draw();
     drew = true;
@@ -379,6 +392,7 @@
     gl.uniform3f(U.uA, out[0], out[1], out[2]); gl.uniform3f(U.uB, out[3], out[4], out[5]);
     gl.uniform3f(U.uC, out[6], out[7], out[8]); gl.uniform3f(U.uD, out[9], out[10], out[11]);
     gl.uniform3f(U.uFl, S.fx, S.fy, S.flare);
+    gl.uniform3fv(U.uTone, TONE[root.getAttribute('data-table')] || (light ? [.85, .8, .75] : [.25, .25, .25]));
     gl.uniform4fv(U.uRip, ripU);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     dirty = false;
@@ -405,7 +419,7 @@
   var parT = 0;
   function parallax(nx, ny) {
     S.tx = nx; S.ty = ny;
-    if (!looping) start();
+    start();
     var now = Date.now();
     if (now - parT < 90 || !FX.power()) return;
     parT = now;
@@ -473,11 +487,13 @@
     doc.body.appendChild(s);
     caOff = s.querySelectorAll('feOffset');
   }
-  var caT1 = 0, caT2 = 0;
+  /* Der Filter liegt für 0,17 s auf der ganzen Seite. Handys und Safari rechnen ihn ohne Grafikchip: Auf Touch-Geräten
+   * bleibt es deshalb beim Saum am Rand, und wo der Filter einmal gestockt hat, kommt er nicht wieder. */
+  var caT0 = 0, caT1 = 0, caT2 = 0, caSlow = !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
   function caClear() { clearTimeout(caT1); clearTimeout(caT2); if (app.style.filter) app.style.filter = ''; }
   function aberrate(str) {
     if (fringe.animate) fringe.animate([{ opacity: 0, scale: '1.04 1' }, { opacity: .5 * str, scale: '1 1', offset: .25 }, { opacity: 0, scale: '.99 1' }], { duration: 260, easing: 'ease-out' });
-    if (FX.power() < 2) return;
+    if (FX.power() < 2 || caSlow || doc.visibilityState === 'hidden') return;
     /* nur zwei feste Schritte (groß, klein, weg) – so wird die Seite nur zweimal neu gerastert */
     try {
       if (!caOff) buildFilter();
@@ -485,6 +501,9 @@
       caOff[0].setAttribute('dx', -px); caOff[1].setAttribute('dx', px);
       caClear();
       app.style.filter = 'url("#fxaCaF")';
+      var t0 = caT0 = win.performance.now();
+      /* caT0 wechselt, wenn der Tab dazwischen versteckt war: Dann stehen die Bilder still, das ist kein Stocken */
+      win.requestAnimationFrame(function () { win.requestAnimationFrame(function () { if (caT0 === t0 && win.performance.now() - t0 > 70) caSlow = true; }); });
       caT1 = setTimeout(function () { var h = Math.max(1, Math.round(px / 2.5)); caOff[0].setAttribute('dx', -h); caOff[1].setAttribute('dx', h); }, 80);
       caT2 = setTimeout(caClear, 170);
     } catch (e) { caClear(); }
@@ -525,7 +544,7 @@
     if (o.kick) S.kick = Math.abs(o.kick) > Math.abs(S.kick) ? o.kick : S.kick;
     if (o.zoom) S.zv += o.zoom;
     if (o.heat) { S.heat = Math.min(1, Math.max(S.heat, o.heat)); S.heatHold = Math.max(S.heatHold, o.hold || 2.5); }
-    if (!looping) start();
+    start();
     if (!fresh) return;                     /* Blitz, Saum und Zoom höchstens alle 0,4 s */
     if (o.flash || o.ca || o.punch) hitAt = now;
     if (o.flash) flashNow(o.flash, (o.fa || .16) * (light ? .8 : 1));
@@ -602,7 +621,7 @@
     ready();
     buildDust(); buildGrain(); readColors(); syncScreen(); start();
   });
-  doc.addEventListener('visibilitychange', function () { if (doc.visibilityState !== 'hidden') start(); });
+  doc.addEventListener('visibilitychange', function () { if (doc.visibilityState !== 'hidden') start(); else caT0 = 0; });
   /* Spielwechsel in der Lobby ändert die Glutfarbe ohne eigenes Ereignis: im Menü gelegentlich nachsehen */
   setInterval(function () {
     if (play || !FX.power() || doc.visibilityState === 'hidden') return;

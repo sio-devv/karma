@@ -62,15 +62,11 @@
  *    entschieden (Durak/unentschieden) wird erst am Ende des Durchgangs.
  *  - Sicherheitsnetz gegen Endlosschleifen nur für Bots/Zeitablauf: Enden 3·n Durchgänge hintereinander mit
  *    Aufnehmen (s.stall; Bita setzt zurück) und sind noch mindestens 3 Spieler aktiv, spielen botAction und
- *    autoAction den festen, vorsichtigen Zug safeAction: Eröffner legt eine einzelne Karte, die der Verteidiger
- *    schlagen kann (sonst eine, die ein späterer Verteidiger schlagen kann, sonst reihum wechselnd – safeOpener),
- *    Angreifer sagen „fertig“, der Verteidiger SCHLÄGT, wenn er alle offenen Karten schlagen kann (billigste
- *    zuerst), sonst nimmt er. Das gilt bewusst auch für einen Menschen, dessen Zeit abläuft (net.js nutzt
- *    autoAction): Sonst endet eine Runde nie, in der 3+ Spieler nur noch per Zeitablauf ziehen.
- *    Kein Zufall – die Regeln selbst ändern sich nicht. Grund: Mit „Verteidiger nimmt immer“ drehen sich 3+ Spieler
- *    sonst ewig im Kreis (jeder hat >= 6 Karten, niemand zieht, niemand wird leer). Zu zweit braucht es das Netz
- *    nicht: nach dem Aufnehmen greift derselbe wieder an und wird zwangsläufig leer – außer ein Bot schiebt jedes
- *    Mal zurück; deshalb schiebt botAction nach 3·n Aufnahmen in Folge nicht mehr (auch zu zweit).
+ *    autoAction den festen, vorsichtigen Zug safeAction. Das gilt bewusst auch für einen Menschen, dessen Zeit
+ *    abläuft (net.js nutzt autoAction). Grund: Mit „Verteidiger nimmt immer“ drehen sich 3+ Spieler sonst ewig im
+ *    Kreis (jeder hat >= 6 Karten, niemand zieht, niemand wird leer). Zu zweit braucht es das Netz nicht (siehe
+ *    stalled) – außer ein Bot schiebt jedes Mal zurück; deshalb schiebt botAction nach 3·n Aufnahmen in Folge nicht
+ *    mehr (auch zu zweit).
  *
  * Aktionen (applyAction(s, seat, a) → {ok:true} | {ok:false, err:'kurzer deutscher Grund'}; s bleibt bei Fehler unverändert):
  *  {t:'attack', cards:[...]}   Hauptangreifer eröffnet (Tisch leer), eine oder mehrere Karten gleichen Werts
@@ -97,80 +93,46 @@
  * Zustand (reines JSON, wird von net.js gespeichert): siehe createGame.
  */
 (function (root, factory) {
-  var api = factory();
+  var api = factory(root.KarmaCards || require('./cards.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.DurakEngine = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (KC) {
   'use strict';
 
-  var SUITS = ['S', 'H', 'D', 'C'];
+  var rank = KC.rank, suit = KC.suit, fail = KC.fail, pickIdx = KC.pickIdx;
   var HAND_SIZE = 6;
   var MAX_PLAYERS = 8;
   var DECK_OPTS = ['auto', 36, 52];
-
-  function rank(id) { return +id.slice(1); }
-  function suit(id) { return id.charAt(0).toUpperCase(); }
-  function isJoker() { return false; }
-  function isRedJoker() { return false; }
-  function isBlackJoker() { return false; }
+  function none() { return false; }   // Joker gibt es nicht
 
   /* Wie viele Spieler ein Deck trägt und welches Deck eine Runde bekommt. */
-  function maxPlayers(deck) { return deck === 36 || deck === '36' ? 6 : 8; }
-  function deckFor(n, want) {
-    if (want === 52 || want === '52') return 52;
-    if ((want === 36 || want === '36') && n <= 6) return 36;
-    return n <= 6 ? 36 : 52;
-  }
-  function decksFor(n) { return deckFor(n, 'auto'); }
-  function fullDeck(size) {
-    var lo = size === 52 ? 2 : 6, d = [];
-    for (var s = 0; s < 4; s++) for (var r = lo; r <= 14; r++) d.push(SUITS[s] + r);
-    return d;
-  }
-
-  function defaultRng() {
-    var c = typeof crypto !== 'undefined' && crypto.getRandomValues ? crypto : null;
-    if (!c) return Math.random();
-    var a = new Uint32Array(1);
-    c.getRandomValues(a);
-    return a[0] / 4294967296;
-  }
-  function pickIdx(rng, n) { return Math.min(n - 1, Math.floor((rng || Math.random)() * n)); }
-  function shuffle(a, rng) {
-    for (var i = a.length - 1; i > 0; i--) {
-      var j = pickIdx(rng, i + 1);
-      var t = a[i]; a[i] = a[j]; a[j] = t;
-    }
-    return a;
-  }
+  function maxPlayers(deck) { return deck === 36 ? 6 : 8; }
+  function deckFor(n, want) { return want === 52 || n > 6 ? 52 : 36; }
+  function fullDeck(size) { return KC.deckFrom(size === 52 ? 2 : 6); }
 
   /* players: [{name, bot}] (2–8). opts: {rng, deck ('auto' | 36 | 52), startSeat, startBy, mixed, joinIn} */
   function createGame(players, opts) {
     opts = opts || {};
     var n = players.length;
     if (!(n >= 2 && n <= MAX_PLAYERS)) throw new Error('Durak braucht 2 bis ' + MAX_PLAYERS + ' Spieler');
-    var rng = opts.rng || defaultRng;
+    var rng = opts.rng || KC.defaultRng;
     var size = deckFor(n, opts.deck);
-    var deck = shuffle(fullDeck(size), rng);
+    var deck = KC.shuffle(fullDeck(size), rng);
     var ps = players.map(function (p) { return { name: String(p.name), bot: !!p.bot, hand: [], ready: false }; });
     for (var k = 0; k < HAND_SIZE; k++) for (var i = 0; i < n; i++) ps[i].hand.push(deck.pop());
     // Unterste Karte des Stapels (wird zuletzt gezogen); ist der Stapel leer, die zuletzt gegebene Karte.
     var trumpCard = deck.length ? deck[0] : ps[n - 1].hand[HAND_SIZE - 1];
     var trump = suit(trumpCard);
 
-    var by = opts.startBy, ss = opts.startSeat, att = -1;
-    var valid = typeof ss === 'number' && ss % 1 === 0 && ss >= 0 && ss < n;
-    if (by === 'random') att = pickIdx(rng, n);
-    else if ((by === 'set' || by === 'loser') && valid) att = ss;
-    else if (by === 'after' && valid) att = (ss + 1) % n;
-    else {
+    var by = opts.startBy, ss = opts.startSeat, valid = KC.isIndex(ss, n), att = -1;
+    if (valid && (by === 'set' || by === 'loser')) att = ss;
+    else if (valid && by === 'after') att = (ss + 1) % n;
+    else if (by !== 'random') {
       by = 'trump';
-      var low = 99;
-      ps.forEach(function (p, seat) {
-        p.hand.forEach(function (c) { if (suit(c) === trump && rank(c) < low) { low = rank(c); att = seat; } });
-      });
-      if (att < 0) { att = pickIdx(rng, n); by = 'random'; }
+      var low = fullDeck(size).find(function (c) { return suit(c) === trump && deck.indexOf(c) < 0; });   // niedrigster ausgeteilter
+      att = ps.findIndex(function (p) { return p.hand.indexOf(low) >= 0; });
     }
+    if (att < 0) { att = pickIdx(rng, n); by = 'random'; }
     var def = (att + 1) % n;
     return {
       game: 'durak',
@@ -206,9 +168,8 @@
   }
 
   /* ---------- Hilfsfunktionen ---------- */
-  function fail(err) { return { ok: false, err: err }; }
   function isOut(s, seat) { return s.finished.indexOf(seat) >= 0; }
-  function validSeat(s, seat) { return typeof seat === 'number' && seat % 1 === 0 && seat >= 0 && seat < s.players.length; }
+  function validSeat(s, seat) { return KC.isIndex(seat, s.players.length); }
   /* Nächster Platz nach `seat` (im Uhrzeigersinn = aufsteigend), der noch nicht raus ist; -1 wenn keiner. */
   function nextActive(s, seat) {
     var n = s.players.length;
@@ -218,11 +179,18 @@
     }
     return -1;
   }
+  /* Alle Plätze in Sitzreihenfolge ab dem Hauptangreifer */
+  function ring(s) { return s.players.map(function (p, i) { return (s.attacker + i) % s.players.length; }); }
+  function roleOf(s, seat) {
+    return isOut(s, seat) ? 'out' : seat === s.defender ? 'defender' : seat === s.attacker ? 'attacker' : 'thrower';
+  }
   function cap(s) { return s.firstBout ? 5 : 6; }
-  function unbeaten(s) {
-    var k = 0;
-    for (var i = 0; i < s.table.length; i++) if (!s.table[i].d) k++;
-    return k;
+  /* Angriffskarten, die noch niemand geschlagen hat, und ihre Zahl */
+  function openCards(s) { return s.table.filter(function (x) { return !x.d; }).map(function (x) { return x.a; }); }
+  function unbeaten(s) { return openCards(s).length; }
+  /* Alle Tischkarten in Tischreihenfolge a,d,a,d… */
+  function tableCards(s) {
+    return s.table.reduce(function (all, x) { return all.concat(x.d ? [x.a, x.d] : x.a); }, []);
   }
   /* Wie viele Karten dürfen jetzt noch auf den Tisch (Obergrenze und Handkarten des Verteidigers)? */
   function room(s) {
@@ -230,9 +198,10 @@
     var dh = s.players[s.defender].hand.length;
     return Math.max(0, Math.min(cap(s) - s.table.length, dh - unbeaten(s)));
   }
-  function tableRanks(s) {
+  /* Welche Werte kommen vor? {Rang: true} */
+  function ranksOf(cards) {
     var r = {};
-    s.table.forEach(function (x) { r[rank(x.a)] = true; if (x.d) r[rank(x.d)] = true; });
+    cards.forEach(function (c) { r[rank(c)] = true; });
     return r;
   }
   /* Schlägt `d` die Angriffskarte `a` bei Trumpf `trump`? */
@@ -244,7 +213,7 @@
   function transferInfo(s) {
     if (s.phase !== 'play' || s.taking || !s.table.length) return null;
     var r = rank(s.table[0].a);
-    for (var i = 0; i < s.table.length; i++) if (s.table[i].d || rank(s.table[i].a) !== r) return null;
+    if (s.table.some(function (x) { return x.d || rank(x.a) !== r; })) return null;
     var to = nextActive(s, s.defender);
     if (to < 0 || to === s.defender) return null;
     var need = s.table.length + 1;
@@ -259,13 +228,7 @@
   }
   /* Angreifer, auf deren „fertig“ gewartet wird (ab dem Hauptangreifer in Sitzreihenfolge). */
   function waitingAttackers(s) {
-    var n = s.players.length, res = [];
-    for (var i = 0; i < n; i++) {
-      var c = (s.attacker + i) % n;
-      if (c === s.defender || isOut(s, c) || !s.players[c].hand.length || s.done[c]) continue;
-      res.push(c);
-    }
-    return res;
+    return ring(s).filter(function (c) { return c !== s.defender && !isOut(s, c) && s.players[c].hand.length && !s.done[c]; });
   }
   /* Auf wen wartet das Spiel? */
   function clockSeats(s) {
@@ -274,11 +237,9 @@
     if (unbeaten(s) > 0 && !s.taking) return [s.defender];
     return waitingAttackers(s);
   }
-  function activeCount(s) {
-    var k = 0;
-    for (var i = 0; i < s.players.length; i++) if (!isOut(s, i)) k++;
-    return k;
-  }
+  /* „Mitangreifen“: Dürfen gerade auch die Angreifer dazulegen, auf die niemand wartet (der Verteidiger antwortet noch)? */
+  function joinNow(s) { return !!s.joinIn && !s.taking && unbeaten(s) > 0; }
+  function activeCount(s) { return s.players.length - s.finished.length; }
   function stallLimit(s) { return 3 * s.players.length; }
   /* Sicherheitsnetz nur, wo eine Endlosschleife überhaupt möglich ist: mindestens 3 aktive Spieler (zu zweit
    * greift nach dem Aufnehmen derselbe wieder an und wird zwangsläufig leer), nach 3·n Aufnahmen in Folge. */
@@ -294,60 +255,56 @@
     }
     return null;
   }
-  function removeCards(hand, cards) {
-    cards.forEach(function (c) { hand.splice(hand.indexOf(c), 1); });
+  function removeCard(hand, card) { hand.splice(hand.indexOf(card), 1); }
+  /* Karte von der Hand als Angriffskarte auf den Tisch; alle „fertig“-Marken verfallen. */
+  function lay(s, seat, card) {
+    removeCard(s.players[seat].hand, card);
+    s.table.push({ a: card, d: null, by: seat });
+    s.done = {};
   }
 
   /* ---------- Aktionen ---------- */
+  /* Eröffnen oder nachlegen: Bei leerem Tisch müssen alle Karten so viel wert sein wie die erste, sonst muss jeder Wert
+   * schon liegen. */
+  function layCards(s, seat, a, wrongRank) {
+    var err = checkCards(s.players[seat].hand, a.cards);
+    if (err) return fail(err);
+    var cards = a.cards.slice(), ranks = ranksOf(s.table.length ? tableCards(s) : [cards[0]]);
+    if (!cards.every(function (c) { return ranks[rank(c)]; })) return fail(wrongRank);
+    if (s.table.length + cards.length > cap(s)) return fail('Höchstens ' + cap(s) + ' Karten');
+    if (unbeaten(s) + cards.length > s.players[s.defender].hand.length) return fail('Verteidiger hat zu wenige Karten');
+    cards.forEach(function (c) { lay(s, seat, c); });
+    return after(s, seat, { t: a.t, seat: seat, cards: cards });
+  }
   function applyAction(s, seat, a) {
     if (!a || typeof a !== 'object') return fail('Ungültige Aktion');
     if (!validSeat(s, seat)) return fail('Ungültiger Platz');
     if (s.phase !== 'play') return fail('Runde ist vorbei');
     if (isOut(s, seat)) return fail('Du bist schon raus');
-    var p = s.players[seat], err, ev;
-    var isDef = seat === s.defender;
+    var p = s.players[seat], isDef = seat === s.defender;
 
     if (a.t === 'attack') {
       if (seat !== s.attacker) return fail('Du greifst nicht an');
       if (s.table.length) return fail('Angriff läuft schon');
-      if ((err = checkCards(p.hand, a.cards))) return fail(err);
-      var r0 = rank(a.cards[0]);
-      for (var i = 1; i < a.cards.length; i++) if (rank(a.cards[i]) !== r0) return fail('Nur Karten gleichen Werts');
-      if (a.cards.length > cap(s)) return fail('Höchstens ' + cap(s) + ' Karten');
-      if (a.cards.length > s.players[s.defender].hand.length) return fail('Verteidiger hat zu wenige Karten');
-      var ac = a.cards.slice();
-      removeCards(p.hand, ac);
-      ac.forEach(function (c) { s.table.push({ a: c, d: null, by: seat }); });
-      s.done = {};
-      return after(s, seat, { t: 'attack', seat: seat, cards: ac });
+      return layCards(s, seat, a, 'Nur Karten gleichen Werts');
     }
 
     if (a.t === 'throw') {
       if (!s.table.length) return fail('Noch kein Angriff');
       if (isDef) return fail('Der Verteidiger legt nicht nach');
       if (!throwOpen(s, seat)) return fail('Erst antwortet der Verteidiger');
-      if ((err = checkCards(p.hand, a.cards))) return fail(err);
-      var tr = tableRanks(s);
-      for (var j = 0; j < a.cards.length; j++) if (!tr[rank(a.cards[j])]) return fail('Wert liegt nicht auf dem Tisch');
-      if (s.table.length + a.cards.length > cap(s)) return fail('Höchstens ' + cap(s) + ' Karten');
-      if (unbeaten(s) + a.cards.length > s.players[s.defender].hand.length) return fail('Verteidiger hat zu wenige Karten');
-      var tc = a.cards.slice();
-      removeCards(p.hand, tc);
-      tc.forEach(function (c) { s.table.push({ a: c, d: null, by: seat }); });
-      s.done = {};
-      return after(s, seat, { t: 'throw', seat: seat, cards: tc });
+      return layCards(s, seat, a, 'Wert liegt nicht auf dem Tisch');
     }
 
     if (a.t === 'beat') {
       if (!isDef) return fail('Du verteidigst nicht');
       if (s.taking) return fail('Du nimmst schon auf');
       if (typeof a.card !== 'string' || p.hand.indexOf(a.card) < 0) return fail('Karte nicht auf der Hand');
-      var slot = -1;
-      for (var k = 0; k < s.table.length; k++) if (s.table[k].a === a.on && !s.table[k].d) slot = k;
-      if (slot < 0) return fail('Diese Karte ist nicht offen');
+      var target = s.table.find(function (x) { return x.a === a.on && !x.d; });
+      if (!target) return fail('Diese Karte ist nicht offen');
       if (!beats(s.trump, a.card, a.on)) return fail('Die Karte schlägt nicht');
-      removeCards(p.hand, [a.card]);
-      s.table[slot].d = a.card;
+      removeCard(p.hand, a.card);
+      target.d = a.card;
       return after(s, seat, { t: 'beat', seat: seat, card: a.card, on: a.on });
     }
 
@@ -357,11 +314,9 @@
       var ti = transferInfo(s);
       if (!ti) return fail('Schieben geht nicht');
       if (rank(a.card) !== ti.rank) return fail('Schieben nur mit gleichem Wert');
-      removeCards(p.hand, [a.card]);
-      s.table.push({ a: a.card, d: null, by: seat });
+      lay(s, seat, a.card);
       s.attacker = seat;
       s.defender = ti.to;
-      s.done = {};
       return after(s, seat, { t: 'transfer', seat: seat, card: a.card, from: seat, to: ti.to });
     }
 
@@ -395,10 +350,8 @@
     }
   }
   function shouldClose(s) {
-    if (!s.table.length) return false;
-    if (unbeaten(s) > 0 && !s.taking) return false;
-    if (room(s) <= 0) return true;
-    return waitingAttackers(s).length === 0;
+    if (!s.table.length || (unbeaten(s) > 0 && !s.taking)) return false;
+    return room(s) <= 0 || !waitingAttackers(s).length;
   }
   /* Gemeinsamer Abschluss jeder gültigen Aktion: raus?, Durchgang zu Ende?, Uhr, Ereignis. */
   function after(s, seat, ev) {
@@ -410,34 +363,28 @@
     ev.defender = s.defender;
     var cl = clockSeats(s);
     s.turn = cl.length ? cl[0] : -1;
-    s.seq++;
-    ev.seq = s.seq;
-    s.ev = ev;
-    return { ok: true };
+    return KC.commit(s, ev);
   }
   function closeBout(s, act, out) {
-    var n = s.players.length, took = s.taking, def = s.defender, att = s.attacker;
-    var pile = [];
-    s.table.forEach(function (x) { pile.push(x.a); if (x.d) pile.push(x.d); });
-    if (took) Array.prototype.push.apply(s.players[def].hand, pile);
+    var took = s.taking, def = s.defender, pile = tableCards(s), draws = [];
+    // Nachziehen: Hauptangreifer, dann reihum (ohne Verteidiger), Verteidiger zuletzt.
+    var order = ring(s).filter(function (c) { return c !== def; }).concat(def);
     // Gedächtnis für starke Bots (src/bots.js): Karten, die jeder offen auf eine Hand gehen sah. Steht nicht in viewFor.
     var known = s.known || (s.known = {});
     function note(q, cards) {
       var h = s.players[q].hand;
       known[q] = (known[q] || []).filter(function (c) { return h.indexOf(c) >= 0; }).concat(cards);
     }
-    if (took) note(def, pile);
-    else Array.prototype.push.apply(s.discard, pile);
+    if (took) {
+      s.players[def].hand = s.players[def].hand.concat(pile);
+      note(def, pile);
+    } else s.discard = s.discard.concat(pile);
     s.table = [];
     s.taking = false;
     s.done = {};
     s.firstBout = false;
     s.bouts = (s.bouts || 0) + 1;
 
-    // Nachziehen: Hauptangreifer, dann reihum (ohne Verteidiger), Verteidiger zuletzt.
-    var order = [], draws = [];
-    for (var i = 0; i < n; i++) { var c = (att + i) % n; if (c !== def) order.push(c); }
-    order.push(def);
     order.forEach(function (q) {
       if (isOut(s, q)) return;
       var h = s.players[q].hand, k = 0;
@@ -447,29 +394,18 @@
     });
     order.forEach(function (q) { markOut(s, q, out); });
 
-    var ev = { t: took ? 'took' : 'bita', act: act.t };
-    Object.keys(act).forEach(function (key) { if (key !== 't') ev[key] = act[key]; });
-    ev.def = def;
-    ev.pile = pile;
-    ev.n = pile.length;
-    ev.draws = draws;
-
+    var ev = Object.assign({ t: '', act: act.t }, act, { t: took ? 'took' : 'bita', def: def, pile: pile, n: pile.length, draws: draws });
     s.stall = took ? (s.stall || 0) + 1 : 0;
 
-    var left = [];
-    for (var j = 0; j < n; j++) if (!isOut(s, j)) left.push(j);
-    if (left.length <= 1) {
+    var next = took || isOut(s, def) ? nextActive(s, def) : def;
+    if (activeCount(s) <= 1) {
       s.phase = 'over';
-      s.loser = left.length ? left[0] : null;
-      s.draw = !left.length;
-      ev.over = true;
-      ev.loser = s.loser;
-      ev.draw = s.draw;
-      return ev;
+      s.loser = next < 0 ? null : next;
+      s.draw = next < 0;
+      return Object.assign(ev, { over: true, loser: s.loser, draw: s.draw });
     }
-    var na = took ? nextActive(s, def) : (isOut(s, def) ? nextActive(s, def) : def);
-    s.attacker = na;
-    s.defender = nextActive(s, na);
+    s.attacker = next;
+    s.defender = nextActive(s, next);
     return ev;
   }
 
@@ -496,16 +432,6 @@
     })(0, []);
     return res;
   }
-  function byRank(cards) {
-    var g = {}, order = [];
-    cards.forEach(function (c) { var r = rank(c); if (!g[r]) { g[r] = []; order.push(r); } g[r].push(c); });
-    return order.map(function (r) { return g[r]; });
-  }
-  function beatTargets(s, card) {
-    var res = [];
-    s.table.forEach(function (x) { if (!x.d && beats(s.trump, card, x.a)) res.push(x.a); });
-    return res;
-  }
 
   /* Was darf `seat` gerade tun? (für die Anzeige) */
   function options(s, seat) {
@@ -516,34 +442,33 @@
     if (!validSeat(s, seat)) return o;
     if (isOut(s, seat)) { o.role = 'out'; return o; }
     if (s.phase !== 'play') return o;
-    var p = s.players[seat], play = {};
-    o.role = seat === s.defender ? 'defender' : seat === s.attacker ? 'attacker' : 'thrower';
+    var hand = s.players[seat].hand;
+    o.role = roleOf(s, seat);
     if (seat === s.attacker && !s.table.length) {
       o.maxAttack = Math.min(cap(s), s.players[s.defender].hand.length);
-      o.canAttack = o.maxAttack > 0 && p.hand.length > 0;
-      if (o.canAttack) p.hand.forEach(function (c) { play[c] = true; });
+      o.canAttack = o.maxAttack > 0 && hand.length > 0;
     }
     if (throwOpen(s, seat) && room(s) > 0) {
-      var tr = tableRanks(s);
-      o.throwable = p.hand.filter(function (c) { return tr[rank(c)]; });
+      var tr = ranksOf(tableCards(s));
+      o.throwable = hand.filter(function (c) { return tr[rank(c)]; });
       o.canThrow = o.throwable.length > 0;
-      o.throwable.forEach(function (c) { play[c] = true; });
     }
     if (seat === s.defender && s.table.length && !s.taking) {
-      p.hand.forEach(function (c) {
-        var t = beatTargets(s, c);
-        if (t.length) { o.canBeat[c] = t; play[c] = true; }
+      hand.forEach(function (c) {
+        var targets = openCards(s).filter(function (a) { return beats(s.trump, c, a); });
+        if (targets.length) o.canBeat[c] = targets;
       });
       var ti = transferInfo(s);
       if (ti) {
-        o.canTransfer = p.hand.filter(function (c) { return rank(c) === ti.rank; });
+        o.canTransfer = hand.filter(function (c) { return rank(c) === ti.rank; });
         o.transferTo = ti.to;
-        o.canTransfer.forEach(function (c) { play[c] = true; });
       }
       o.canTake = unbeaten(s) > 0;
     }
-    if (seat !== s.defender && s.table.length && (s.taking || !unbeaten(s)) && p.hand.length && !s.done[seat]) o.canDone = true;
-    o.playable = p.hand.filter(function (c) { return play[c]; });
+    o.canDone = seat !== s.defender && s.table.length > 0 && (!!s.taking || !unbeaten(s)) && hand.length > 0 && !s.done[seat];
+    o.playable = hand.filter(function (c) {
+      return o.canAttack || o.throwable.indexOf(c) >= 0 || !!o.canBeat[c] || o.canTransfer.indexOf(c) >= 0;
+    });
     return o;
   }
 
@@ -552,8 +477,8 @@
   function legalActions(s, seat) {
     var acts = [];
     if (s.phase !== 'play' || !validSeat(s, seat) || isOut(s, seat)) return acts;
-    var o = options(s, seat), p = s.players[seat];
-    if (o.canAttack) byRank(p.hand).forEach(function (g) {
+    var o = options(s, seat);
+    if (o.canAttack) KC.byRank(s.players[seat].hand, rank).forEach(function (g) {
       subsets(g, o.maxAttack).forEach(function (sub) { acts.push({ t: 'attack', cards: sub }); });
     });
     if (o.canThrow) combos(o.throwable, room(s)).forEach(function (sub) { acts.push({ t: 'throw', cards: sub }); });
@@ -568,8 +493,6 @@
 
   /* Sicht eines Spielers: eigene Hand ja, fremde Hände und Stapelreihenfolge nie. */
   function viewFor(s, seat) {
-    var cl = clockSeats(s);
-    var ub = s.phase === 'play' ? unbeaten(s) : 0;
     return {
       game: 'durak',
       phase: s.phase,
@@ -579,7 +502,7 @@
       joinIn: !!s.joinIn,
       you: seat,
       turn: s.turn,
-      clock: cl,
+      clock: clockSeats(s),
       startSeat: s.startSeat,
       startBy: s.startBy,
       trump: s.trump,
@@ -590,18 +513,18 @@
       attacker: s.attacker,
       defender: s.defender,
       taking: !!s.taking,
-      done: JSON.parse(JSON.stringify(s.done || {})),
+      done: KC.clone(s.done || {}),
       firstBout: !!s.firstBout,
       cap: cap(s),
       room: room(s),
-      unbeaten: ub,
+      unbeaten: unbeaten(s),
       transfer: transferInfo(s),
       finished: s.finished.slice(),
       winner: s.winner,
       loser: s.loser,
       draw: !!s.draw,
       seq: s.seq,
-      ev: JSON.parse(JSON.stringify(s.ev)),
+      ev: KC.clone(s.ev),
       players: s.players.map(function (p, i) {
         return {
           name: p.name,
@@ -611,7 +534,7 @@
           ready: p.ready,
           out: isOut(s, i),
           place: s.finished.indexOf(i) + 1,   // 0 = noch im Spiel
-          role: isOut(s, i) ? 'out' : i === s.defender ? 'defender' : i === s.attacker ? 'attacker' : 'thrower',
+          role: roleOf(s, i),
           done: !!(s.done && s.done[i])
         };
       }),
@@ -621,27 +544,16 @@
 
   /* ---------- Bots und Zeitablauf ---------- */
   function value(s, c) { return rank(c) + (suit(c) === s.trump ? 20 : 0); }
-  function lowest(s, cards) {
-    var best = null;
-    cards.forEach(function (c) { if (best === null || value(s, c) < value(s, best)) best = c; });
-    return best;
-  }
-  /* Billigste Karte, die `a` schlägt (aus `hand`), oder null. */
-  function cheapestBeater(s, hand, a) {
-    return lowest(s, hand.filter(function (c) { return beats(s.trump, c, a); }));
-  }
+  function lowest(s, cards) { return KC.minBy(cards, function (c) { return value(s, c); }); }
   /* Gierige Verteidigung: teuerste Angriffskarte zuerst mit der billigsten passenden Karte. null = geht nicht. */
   function defensePlan(s, hand) {
-    var open = s.table.filter(function (x) { return !x.d; }).map(function (x) { return x.a; });
-    open.sort(function (x, y) { return value(s, y) - value(s, x); });
-    var left = hand.slice(), plan = [];
-    for (var i = 0; i < open.length; i++) {
-      var c = cheapestBeater(s, left, open[i]);
-      if (!c) return null;
-      left.splice(left.indexOf(c), 1);
-      plan.push({ card: c, on: open[i] });
-    }
-    return plan;
+    var open = openCards(s).sort(function (x, y) { return value(s, y) - value(s, x); }), left = hand.slice();
+    var plan = open.map(function (on) {
+      var c = lowest(s, left.filter(function (x) { return beats(s.trump, x, on); }));
+      if (c) removeCard(left, c);
+      return { card: c, on: on };
+    });
+    return plan.every(function (x) { return x.card; }) ? plan : null;
   }
   /* Eröffnungskarte im Sicherheitsnetz (der Host kennt alle Hände): die billigste Karte, die der Verteidiger
    * schlagen KANN – dann endet der Durchgang mit Bita und Karten verlassen das Spiel. Sonst die billigste Karte,
@@ -661,26 +573,24 @@
     var all = hand.slice().sort(function (x, y) { return value(s, x) - value(s, y) || (x < y ? -1 : x > y ? 1 : 0); });
     return all[Math.floor((s.stall || 0) / activeCount(s)) % all.length];
   }
-  /* Zug im Sicherheitsnetz (deterministisch, kein Zufall): wie autoAction, nur schlägt der Verteidiger, wenn er
-   * ALLE offenen Karten schlagen kann (billigste Karten zuerst), statt aufzunehmen. Der Eröffner legt eine Karte,
-   * die der Verteidiger schlagen kann (safeOpener), Angreifer legen nie nach. Nur für Plätze auf der Uhr. */
+  /* Zug im Sicherheitsnetz (deterministisch, kein Zufall) für einen Platz auf der Uhr: Der Eröffner legt eine Karte, die
+   * der Verteidiger schlagen kann (safeOpener), Angreifer legen nie nach, und der Verteidiger schlägt, wenn er ALLE
+   * offenen Karten schlagen kann (billigste Karten zuerst), sonst nimmt er auf. */
   function safeAction(s, seat) {
-    var p = s.players[seat];
-    if (!s.table.length) return seat === s.attacker && p.hand.length ? { t: 'attack', cards: [safeOpener(s, p.hand)] } : null;
-    if (seat === s.defender) {
-      if (s.taking || !unbeaten(s)) return null;
-      var plan = defensePlan(s, p.hand);
-      return plan ? { t: 'beat', card: plan[0].card, on: plan[0].on } : { t: 'take' };
-    }
-    return options(s, seat).canDone ? { t: 'done' } : null;
+    var hand = s.players[seat].hand;
+    if (!s.table.length) return { t: 'attack', cards: [safeOpener(s, hand)] };
+    if (seat !== s.defender) return { t: 'done' };
+    var plan = defensePlan(s, hand);
+    return plan ? { t: 'beat', card: plan[0].card, on: plan[0].on } : { t: 'take' };
   }
 
   /* Einfacher Bot (deterministisch; rng wird nicht gebraucht). Gibt null zurück, wenn dieser Platz gerade nichts
    * tun will/muss. */
   function botAction(s, seat) {
     if (s.phase !== 'play' || !validSeat(s, seat) || isOut(s, seat)) return null;
-    var cl = clockSeats(s), inClock = cl.indexOf(seat) >= 0;
+    var inClock = clockSeats(s).indexOf(seat) >= 0;
     if (stalled(s)) return inClock ? safeAction(s, seat) : null;
+    if (!inClock && !joinNow(s)) return null;
     var p = s.players[seat], o = options(s, seat);
     var stockEmpty = !s.stock.length;
 
@@ -692,7 +602,6 @@
     }
 
     if (seat === s.defender) {
-      if (s.taking || !unbeaten(s)) return null;
       if (o.canTransfer.length && (s.stall || 0) < stallLimit(s)) {
         var tcard = lowest(s, o.canTransfer);
         if (suit(tcard) !== s.trump) return { t: 'transfer', card: tcard };
@@ -708,9 +617,6 @@
       return { t: 'beat', card: plan[0].card, on: plan[0].on };
     }
 
-    /* Mitangreifen: auch wer nicht auf der Uhr steht, legt sofort dazu, solange der Verteidiger noch antwortet */
-    var early = !inClock && !!s.joinIn && s.table.length > 0 && unbeaten(s) > 0 && !s.taking;
-    if (!inClock && !early) return null;
     if (o.canThrow) {
       var cand = o.throwable.filter(function (x) {
         if (suit(x) !== s.trump) return rank(x) <= 11 || stockEmpty;
@@ -725,27 +631,18 @@
    * Nachlegen der Verteidiger: so wechseln sich Bots ab, statt dass einer alles auf einmal erledigt. */
   function botSeats(s) {
     var cl = clockSeats(s);
-    if (!s.joinIn || s.phase !== 'play' || !s.table.length || !unbeaten(s) || s.taking || stalled(s)) return cl;
-    var extra = [], n = s.players.length;
-    for (var i = 0; i < n; i++) {
-      var c = (s.attacker + i) % n;
-      if (c !== s.defender && !isOut(s, c) && cl.indexOf(c) < 0) extra.push(c);
-    }
+    if (!joinNow(s) || stalled(s)) return cl;
+    var extra = ring(s).filter(function (c) { return c !== s.defender && !isOut(s, c); });
     return s.ev && s.ev.t === 'throw' ? cl.concat(extra) : extra.concat(cl);
   }
 
   /* Zug bei Zeitablauf: Verteidiger nimmt, Angreifer sind fertig, der Eröffner legt seine niedrigste Karte
-   * (Nicht-Trumpf bevorzugt). Nur für Plätze, auf die die Uhr wartet; sonst null. Im Sicherheitsnetz (stalled)
-   * gilt safeAction: der Verteidiger schlägt, wenn er alles schlagen kann, und der Eröffner wählt seine Karte mit
-   * safeOpener – sonst bleibt alles gleich. */
+   * (Nicht-Trumpf bevorzugt); im Sicherheitsnetz (stalled) gilt safeAction. Nur für Plätze auf der Uhr, sonst null. */
   function autoAction(s, seat) {
-    if (s.phase !== 'play' || !validSeat(s, seat)) return null;
     if (clockSeats(s).indexOf(seat) < 0) return null;
     if (stalled(s)) return safeAction(s, seat);
-    var p = s.players[seat];
-    if (!s.table.length) return { t: 'attack', cards: [lowest(s, p.hand)] };
-    if (seat === s.defender) return { t: 'take' };
-    return { t: 'done' };
+    if (!s.table.length) return { t: 'attack', cards: [lowest(s, s.players[seat].hand)] };
+    return { t: seat === s.defender ? 'take' : 'done' };
   }
 
   /* Keine Tauschphase – nur der Vollständigkeit halber (gleiche Schnittstelle wie KarmaEngine). */
@@ -753,12 +650,12 @@
 
   return {
     id: 'durak',
-    SUITS: SUITS, HAND_SIZE: HAND_SIZE, MAX_PLAYERS: MAX_PLAYERS, DECK_OPTS: DECK_OPTS,
-    rank: rank, suit: suit, isJoker: isJoker, isRedJoker: isRedJoker, isBlackJoker: isBlackJoker,
-    fullDeck: fullDeck, deckFor: deckFor, decksFor: decksFor, maxPlayers: maxPlayers,
+    MAX_PLAYERS: MAX_PLAYERS, DECK_OPTS: DECK_OPTS,
+    rank: rank, suit: suit, isJoker: none, isRedJoker: none, isBlackJoker: none,
+    fullDeck: fullDeck, deckFor: deckFor, maxPlayers: maxPlayers,
     createGame: createGame, applyAction: applyAction, viewFor: viewFor, options: options,
     legalActions: legalActions, clockSeats: clockSeats, botSeats: botSeats, botAction: botAction, autoAction: autoAction,
-    startPlay: startPlay, beats: beats, cap: cap, room: room, unbeaten: unbeaten, nextActive: nextActive,
-    transferInfo: transferInfo, isOut: isOut
+    startPlay: startPlay, beats: beats, cap: cap, room: room, unbeaten: unbeaten, isOut: isOut,
+    openCards: openCards, tableCards: tableCards, ranksOf: ranksOf, activeCount: activeCount, stalled: stalled, joinNow: joinNow
   };
 });

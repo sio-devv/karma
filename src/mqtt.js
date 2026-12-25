@@ -183,15 +183,7 @@
   }
 
   function hex(bytes) {
-    var s = '';
-    for (var i = 0; i < bytes.length; i++) s += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
-    return s;
-  }
-  function randomBytes(n) {
-    var b = new Uint8Array(n);
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(b);
-    else for (var i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
-    return b;
+    return Array.from(bytes, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join('');
   }
 
   /* Raumcode → {tag (für das Topic), key (ChaCha20), mac (HMAC-Schlüssel)} */
@@ -211,12 +203,8 @@
 
   /* Klartext → Nonce(12) | Prüfwert(12) | Chiffrat */
   function seal(k, chan, text) {
-    var nonce = randomBytes(12), ct = chacha20(k.key, nonce, 1, utf8(text));
-    var out = new Uint8Array(24 + ct.length);
-    out.set(nonce, 0);
-    out.set(macTag(k, chan, nonce, ct).subarray(0, 12), 12);
-    out.set(ct, 24);
-    return out;
+    var nonce = Net.randomBytes(12), ct = chacha20(k.key, nonce, 1, utf8(text));
+    return concat([nonce, macTag(k, chan, nonce, ct).subarray(0, 12), ct]);
   }
   /* Gegenstück; null bei allem, was nicht aus diesem Raum und für diesen Kanal stammt. */
   function open(k, chan, bytes) {
@@ -231,30 +219,22 @@
   /* ---------- MQTT-Pakete ---------- */
 
   function mqttStr(s) {
-    var b = utf8(s), out = new Uint8Array(b.length + 2);
-    out[0] = b.length >> 8; out[1] = b.length & 255;
-    out.set(b, 2);
-    return out;
+    var b = utf8(s);
+    return concat([[b.length >> 8, b.length & 255], b]);
   }
   /* Fester Kopf + "remaining length" (1–4 Bytes, je 7 Bit) + Inhalt */
   function packet(head, parts) {
-    var len = 0, i;
-    for (i = 0; i < parts.length; i++) len += parts[i].length;
-    var hdr = [head], x = len;
+    var body = concat(parts), hdr = [head], x = body.length;
     do { var d = x % 128; x = (x - d) / 128; hdr.push(x ? d | 128 : d); } while (x);
-    var out = new Uint8Array(hdr.length + len), pos = hdr.length;
-    out.set(hdr, 0);
-    for (i = 0; i < parts.length; i++) { out.set(parts[i], pos); pos += parts[i].length; }
-    return out;
+    return concat([hdr, body]);
   }
   function connectPacket(b) {
-    var flags = 0x02, parts = [mqttStr('MQTT'), [4, 0, T.keepalive >> 8, T.keepalive & 255], mqttStr(b.clientId)];
-    if (b.user != null) { flags |= 0x80; parts.push(mqttStr(String(b.user))); }
-    if (b.user != null && b.pass != null) { flags |= 0x40; parts.push(mqttStr(String(b.pass))); }
-    parts[1][1] = flags;
+    var user = b.user != null, pass = user && b.pass != null, flags = 0x02 | (user ? 0x80 : 0) | (pass ? 0x40 : 0);
+    var parts = [mqttStr('MQTT'), [4, flags, T.keepalive >> 8, T.keepalive & 255], mqttStr(b.clientId)];
+    if (user) parts.push(mqttStr(String(b.user)));
+    if (pass) parts.push(mqttStr(String(b.pass)));
     return packet(0x10, parts);
   }
-  function report(e) { if (typeof console !== 'undefined' && console.error) console.error(e); }
 
   /* ---------- Transport ---------- */
 
@@ -268,11 +248,10 @@
     var seen = Object.create(null), seenList = [];
 
     function refresh() {
-      var any = false;
-      for (var i = 0; i < brokers.length; i++) if (brokers[i].ready) any = true;
+      var any = brokers.some(function (b) { return b.ready; });
       if (closed || any === online) return;
       online = any;
-      if (t.onStatus) { try { t.onStatus(any); } catch (e) { report(e); } }
+      if (t.onStatus) Net.safeCall(t.onStatus, any);
     }
     function send(b, bytes) {
       var ws = b.ws;
@@ -281,41 +260,39 @@
     }
     function stopTimers(b) {
       clearTimeout(b.hs); clearTimeout(b.live); clearTimeout(b.ping); clearTimeout(b.retry);
-      b.hs = b.live = b.ping = b.retry = null;
+      b.live = b.retry = null;
+    }
+    /* Socket aufgeben: abmelden, falls er noch offen ist (der Broker räumt dann sofort auf), und nichts mehr von ihm hören */
+    function release(b) {
+      var ws = b.ws;
+      stopTimers(b);
+      send(b, DISCONNECT);
+      b.ws = null; b.buf = null; b.connected = b.ready = false; b.subWait = 0;
+      if (!ws) return;
+      ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+      try { ws.close(); } catch (e) {}
     }
 
     /* Verbindung wegwerfen und neu aufbauen: sofort (now) oder nach Backoff. */
     function drop(b, now) {
-      var ws = b.ws, stable = b.ready && Date.now() - b.readyAt >= T.stable;
-      stopTimers(b);
-      send(b, DISCONNECT);                      // falls noch offen: der Broker räumt dann sofort auf
-      b.ws = null; b.buf = null; b.connected = b.ready = false; b.subWait = 0;
-      if (ws) {
-        ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
-        try { ws.close(); } catch (e) {}
-      }
+      var stable = b.ready && Date.now() - b.readyAt >= T.stable;
+      release(b);
       if (closed) return;
       if (stable || now) b.attempt = 0;
       refresh();
       if (closed || b.ws || b.retry) return;    // onStatus hat bereits selbst reagiert (kick/close)
       if (now) return connect(b);
       var wait = Math.min(T.backoffMax, T.backoffMin * Math.pow(2, b.attempt++)) * (0.75 + Math.random() * 0.5);
-      b.retry = setTimeout(function () { b.retry = null; connect(b); }, Math.min(T.backoffMax, wait));
+      b.retry = setTimeout(function () { connect(b); }, Math.min(T.backoffMax, wait));
     }
 
     function connect(b) {
       if (closed) return;
       stopTimers(b);
-      var ws = null;
-      try {
-        ws = new WS(b.url, 'mqtt');
-        ws.binaryType = 'arraybuffer';
-      } catch (e) {
-        if (ws) { try { ws.close(); } catch (e2) {} }
-        b.ws = null;
-        return drop(b);
-      }
-      b.ws = ws; b.since = Date.now(); b.buf = null; b.connected = b.ready = false; b.subWait = 0;
+      var ws;
+      try { ws = new WS(b.url, 'mqtt'); } catch (e) { return drop(b); }
+      ws.binaryType = 'arraybuffer';
+      b.ws = ws; b.since = Date.now();
       b.clientId = 'karma' + Net.randId(14);    // je Versuch neu: keine Sitzungsübernahme alter, hängender Verbindungen
       ws.onopen = function () { if (b.ws === ws) send(b, connectPacket(b)); };
       ws.onmessage = function (ev) {
@@ -323,7 +300,12 @@
         try { feed(b, ws, ev.data); } catch (e) { if (b.ws === ws) drop(b); }
       };
       ws.onclose = ws.onerror = function () { if (b.ws === ws) drop(b); };
-      b.hs = setTimeout(function () { b.hs = null; drop(b); }, T.connack);
+      expectAck(b);
+    }
+    /* Frist für die Antwort des Brokers auf CONNECT bzw. SUBSCRIBE */
+    function expectAck(b) {
+      clearTimeout(b.hs);
+      b.hs = setTimeout(function () { drop(b); }, T.connack);
     }
 
     /* Innerhalb von ms muss irgendein vollständiges Paket ankommen, sonst gilt die Verbindung als tot. */
@@ -332,11 +314,10 @@
       if (b.live && b.liveDue <= due) return;
       clearTimeout(b.live);
       b.liveDue = due;
-      b.live = setTimeout(function () { b.live = null; drop(b, now); }, ms);
+      b.live = setTimeout(function () { drop(b, now); }, ms);
     }
     function schedulePing(b) {
       b.ping = setTimeout(function () {
-        b.ping = null;
         if (!send(b, PINGREQ)) return drop(b);
         expectLife(b, T.pong, false);
         schedulePing(b);
@@ -349,11 +330,10 @@
       b.subWait = id;
       b.ready = false;
       send(b, packet(0x82, parts));
-      clearTimeout(b.hs);
-      b.hs = setTimeout(function () { b.hs = null; drop(b); }, T.connack);
+      expectAck(b);
     }
     function markReady(b) {
-      clearTimeout(b.hs); b.hs = null;
+      clearTimeout(b.hs);
       b.subWait = 0;
       if (!b.ready) { b.ready = true; b.readyAt = Date.now(); }
     }
@@ -361,7 +341,7 @@
     /* Eingehende WebSocket-Daten in MQTT-Pakete zerlegen: mehrere Pakete pro Frame und über
      * Frame-Grenzen verteilte Pakete (auch mitten im Längenfeld) kommen beide vor. */
     function feed(b, ws, data) {
-      if (!data || typeof data === 'string' || data.byteLength === undefined) return;
+      if (!data || data.byteLength === undefined) return;   // Text
       var c = data.buffer ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
       if (b.buf) { c = concat([b.buf, c]); b.buf = null; }
       var pos = 0, n = c.length;
@@ -426,7 +406,7 @@
       seen[id] = true;
       seenList.push(id);
       if (seenList.length > 4000) seenList.splice(0, 2000).forEach(function (old) { delete seen[old]; });
-      if (!closed && t.onMessage) { try { t.onMessage(chan, env.o); } catch (e2) { report(e2); } }
+      if (!closed && t.onMessage) Net.safeCall(t.onMessage, chan, env.o);
     }
 
     function onOnline() { t.kick(); }
@@ -444,7 +424,7 @@
         };
       });
       brokers.forEach(connect);
-      if (typeof root.addEventListener === 'function') { try { root.addEventListener('online', onOnline); } catch (e) {} }
+      if (root.addEventListener) root.addEventListener('online', onOnline);
     };
 
     t.subscribe = function (chan) {
@@ -465,7 +445,7 @@
         if (!pkt) {
           try {
             pkt = packet(0x30, [mqttStr(prefix + chan), seal(keys, String(chan), JSON.stringify({ s: sid, n: ++counter, o: obj }))]);
-          } catch (e) { report(e); return; }
+          } catch (e) { console.error(e); return; }
         }
         send(b, pkt);
       }
@@ -490,17 +470,8 @@
       if (closed) return;
       closed = true;
       online = false;
-      brokers.forEach(function (b) {
-        var ws = b.ws;
-        stopTimers(b);
-        send(b, DISCONNECT);
-        b.ws = null; b.buf = null; b.connected = b.ready = false;
-        if (ws) {
-          ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
-          try { ws.close(); } catch (e) {}
-        }
-      });
-      if (typeof root.removeEventListener === 'function') { try { root.removeEventListener('online', onOnline); } catch (e) {} }
+      brokers.forEach(release);
+      if (root.removeEventListener) root.removeEventListener('online', onOnline);
     };
 
     t._brokers = function () {
@@ -514,7 +485,7 @@
   Net.MQTT_T = T;
   Net.mqttInternals = {
     sha256: sha256, hmac: hmac, chacha20: chacha20, roomKeys: roomKeys, seal: seal, open: open,
-    utf8: utf8, hex: hex, packet: packet, mqttStr: mqttStr
+    utf8: utf8, packet: packet, mqttStr: mqttStr
   };
   if (typeof module === 'object' && module.exports) module.exports = Net.mqttInternals;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

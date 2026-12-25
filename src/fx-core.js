@@ -141,7 +141,7 @@ var FX = (function () {
   doc.addEventListener('visibilitychange', function () { if (doc.visibilityState === 'hidden') { parts.length = 0; if (cx) cx.clearRect(0, 0, cw, ch); } });
 
   /* ---------- Partikel-Leinwand ---------- */
-  var MAXP = 700;
+  var MAXP = 700, filled = true;
   function canvas() {
     if (cv) return cv;
     cv = doc.createElement('canvas');
@@ -202,9 +202,10 @@ var FX = (function () {
     return spawn({ x: x, y: y, shape: 'ring', size: o.r0 || 6, size2: o.r1 || 90, life: o.life || .45, color: o.color || '#fff', alpha: o.alpha == null ? .7 : o.alpha, width: o.width || 3, add: o.add !== false, delay: o.delay });
   }
   function drawParts(dt) {
-    if (!cx) return;
+    if (!cx || !filled && !parts.length) return;   /* leere Leinwand nicht anfassen: jedes Wischen lädt sie ganz neu in die Grafik */
     cx.clearRect(0, 0, cw, ch);
-    if (!parts.length) return;
+    if (filled !== !!parts.length) { filled = !filled; cv.style.visibility = filled ? '' : 'hidden'; }
+    if (!filled) return;
     var keep = [], i, p, k, a, s;
     for (i = 0; i < parts.length; i++) {
       p = parts[i];

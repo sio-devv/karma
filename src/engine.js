@@ -46,87 +46,62 @@
  *  - Blind gegen einen Joker: bei Rot direkt aufnehmen; bei Schwarz aufnehmen oder aufdecken
  *    (ein aufgedeckter roter Joker kontert).
  *  - Joker auf leerem Stapel: der Nächste "nimmt auf" (nichts), der Joker ist weg, er spielt frei.
- *  - Sicherheitsnetz: Entsteht exakt dieselbe Stellung zum dritten Mal, wird geprüft, ob überhaupt
- *    noch ein Fortschritt erreichbar ist. Nur wenn nachweislich nicht, endet die Partie (deadlock).
+ *  - Dreht sich eine Partie nachweislich endlos im Kreis, endet sie (deadlock, siehe trackRepetition).
  */
 (function (root, factory) {
-  var api = factory();
+  var api = factory(root.KarmaCards || require('./cards.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.KarmaEngine = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (KC) {
   'use strict';
 
-  var SUITS = ['S', 'H', 'D', 'C'];
+  var fail = KC.fail, commit = KC.commit, isIndex = KC.isIndex, pickIdx = KC.pickIdx, minBy = KC.minBy;
   var JB = 'JB', JR = 'JR';
   var HAND_SIZE = 3;
 
   var DECKS = [1, 1.5, 2];
   var MAX_PLAYERS = 12;
-  function fullDeck() {
-    var d = [];
-    for (var s = 0; s < 4; s++) for (var r = 2; r <= 14; r++) d.push(SUITS[s] + r);
-    d.push(JB, JR);
-    return d;
-  }
+  function fullDeck() { return KC.deckFrom(2).concat(JB, JR); }
   function isBlackJoker(id) { return id === JB || id === 'jb'; }
   function isRedJoker(id) { return id === JR || id === 'jr'; }
   function isJoker(id) { return isBlackJoker(id) || isRedJoker(id); }
-  function rank(id) { return isBlackJoker(id) ? 15 : isRedJoker(id) ? 16 : +id.slice(1); }
-  function suit(id) { return isJoker(id) ? 'J' : id.charAt(0).toUpperCase(); }
+  function rank(id) { return isBlackJoker(id) ? 15 : isRedJoker(id) ? 16 : KC.rank(id); }
+  function suit(id) { return isJoker(id) ? 'J' : KC.suit(id); }
   /* Wie viele Spieler ein Deck trägt (9 Karten pro Spieler) und welches Deck eine Runde mindestens braucht. */
   function maxPlayers(decks) { return decks === 2 ? 12 : decks === 1.5 ? 9 : 6; }
   function decksFor(n) { return n <= 6 ? 1 : n <= 9 ? 1.5 : 2; }
   function buildDeck(decks, rng) {
-    var d = fullDeck(), r;
+    var d = fullDeck();
+    if (decks === 2) return d.concat(d.map(function (c) { return c.toLowerCase(); }));
     if (decks === 1.5) {
       // Halbes Deck: von jedem Wert eine schwarze und eine rote Karte – so bleibt jeder Wert gleich häufig.
-      for (r = 2; r <= 14; r++) {
+      for (var r = 2; r <= 14; r++) {
         d.push((rng() < 0.5 ? 's' : 'c') + r);
         d.push((rng() < 0.5 ? 'h' : 'd') + r);
       }
       d.push('jb');
-    } else if (decks === 2) {
-      for (var s = 0; s < 4; s++) for (r = 2; r <= 14; r++) d.push(SUITS[s].toLowerCase() + r);
-      d.push('jb', 'jr');
     }
     return d;
   }
 
-  function defaultRng() {
-    var c = typeof crypto !== 'undefined' && crypto.getRandomValues ? crypto : null;
-    if (!c) return Math.random();
-    var a = new Uint32Array(1);
-    c.getRandomValues(a);
-    return a[0] / 4294967296;
-  }
-  function shuffle(a, rng) {
-    for (var i = a.length - 1; i > 0; i--) {
-      var j = Math.floor(rng() * (i + 1));
-      var t = a[i]; a[i] = a[j]; a[j] = t;
-    }
-    return a;
-  }
-
   /* players: [{name, bot}] (2–12). opts: {rng, decks (1 | 1.5 | 2; reicht das Deck nicht für alle, wird
-   * das kleinste passende genommen), startSeat (sonst zufällig), startBy ('loser', wenn der Verlierer
-   * der Vorrunde beginnt, 'after', wenn der Sitz nach ihm beginnt – nur Anzeige, der Sitz kommt mit startSeat), holdStart (Runde beginnt erst mit startPlay()),
-   * mixed (nur für die Anzeige: die Plätze wurden neu gemischt)} */
+   * das kleinste passende genommen), startSeat (sonst zufällig), startBy, holdStart, mixed (siehe unten)} */
   function createGame(players, opts) {
     opts = opts || {};
     var n = players.length;
     if (!(n >= 2 && n <= MAX_PLAYERS)) throw new Error('Karma braucht 2 bis ' + MAX_PLAYERS + ' Spieler');
-    var rng = opts.rng || defaultRng;
+    var rng = opts.rng || KC.defaultRng;
     var decks = DECKS.indexOf(opts.decks) >= 0 && n <= maxPlayers(opts.decks) ? opts.decks : decksFor(n);
-    var deck = shuffle(buildDeck(decks, rng), rng);
+    var deck = KC.shuffle(buildDeck(decks, rng), rng);
     var ps = players.map(function (p) {
-      return { name: String(p.name), bot: !!p.bot, hand: [], up: [], down: [], ready: false, swapped: false };
+      return { name: String(p.name), bot: !!p.bot, hand: [], up: [], down: [], ready: false };
     });
     ['down', 'up', 'hand'].forEach(function (zone) {
       for (var k = 0; k < 3; k++) ps.forEach(function (p) { p[zone].push(deck.pop()); });
     });
     var start = opts.startSeat, startBy = opts.startBy === 'loser' || opts.startBy === 'after' ? opts.startBy : 'set';
-    if (typeof start !== 'number' || start % 1 !== 0 || start < 0 || start >= n) {
-      start = Math.min(n - 1, Math.floor(rng() * n));
+    if (!isIndex(start, n)) {
+      start = pickIdx(rng, n);
       startBy = 'random';
     }
     return {
@@ -138,7 +113,7 @@
       turn: -1,             // Sitz, der am Zug ist (nur in 'play')
       dir: 1,               // 1 = im Uhrzeigersinn (aufsteigende Sitze), -1 = gegen
       startSeat: start,
-      startBy: startBy,     // 'random' (ausgelost), 'loser' (Verlierer der Vorrunde), 'after' (Sitz nach dem Verlierer) oder 'set'
+      startBy: startBy,     // 'random' (ausgelost), 'loser' (Verlierer der Vorrunde), 'after' (Sitz nach ihm) oder 'set' – nur für die Anzeige
       pile: [],             // Ablagestapel, letzte Karte liegt oben
       stock: deck,          // Nachziehstapel (gezogen wird vom Ende)
       burned: [],           // dauerhaft aus dem Spiel: durch 10 entfernte Stapel und verbrauchte Joker
@@ -177,11 +152,7 @@
     if (p.down.some(Boolean)) return 'down';
     return null;                             // keine Karten mehr: fertig
   }
-  function activeCount(s) {
-    var c = 0;
-    for (var i = 0; i < s.players.length; i++) if (zoneOf(s.players[i]) !== null) c++;
-    return c;
-  }
+  function activeCount(s) { return s.players.filter(zoneOf).length; }
   /* Nächster Sitz in Spielrichtung, der noch Karten hat. */
   function nextSeat(s, seat) {
     var n = s.players.length;
@@ -229,9 +200,6 @@
     return o;
   }
 
-  function setEv(s, ev) { s.seq++; ev.seq = s.seq; s.ev = ev; }
-  function fail(err) { return { ok: false, err: err }; }
-
   /* Endlosschleifen-Sicherheitsnetz. Die Regeln erlauben Schleifen ohne Ausweg (z. B. zwei Spieler,
    * die nur noch einen Joker auf der Hand hin- und herschieben: aufnehmen → Joker legen → aufnehmen …).
    * Entsteht exakt dieselbe Stellung zum dritten Mal, wird geprüft, ob von hier aus überhaupt noch ein
@@ -251,11 +219,11 @@
     }
     return (h1 >>> 0).toString(36) + '.' + (h2 >>> 0).toString(36);
   }
+  /* Wie oft gab es die jetzige Stellung schon? */
+  function repeats(s) { return s.rep && s.rep[hashKey(positionKey(s))] || 0; }
   function progressSig(s) {
-    var table = 0;
-    s.players.forEach(function (p) {
-      for (var i = 0; i < 3; i++) { if (p.up[i]) table++; if (p.down[i]) table++; }
-    });
+    var table = 0;   // Karten, die noch auf dem Tisch liegen (offen und verdeckt)
+    s.players.forEach(function (p) { table += p.up.concat(p.down).filter(Boolean).length; });
     return s.stock.length + ':' + s.burned.length + ':' + table + ':' + s.finished.length;
   }
   function trackRepetition(s) {
@@ -271,11 +239,8 @@
         if (s.seq < (s.repWait || 0)) return;
         if (canProgress(s)) { s.repWait = s.seq + 12; return; }
       }
-      s.phase = 'over';
+      endGame(s);
       s.deadlock = true;
-      s.turn = -1;
-      s.freePlay = false;
-      s.again = false;
       s.ev.deadlock = true;
     }
   }
@@ -285,17 +250,13 @@
    * wieder eine Tischkarte gespielt werden – es kreisen nur noch dieselben Karten. */
   function staticDead(s) {
     if (s.phase !== 'play' || s.stock.length) return false;
-    var circ = s.pile.slice(), i, k, j;
-    for (i = 0; i < s.players.length; i++) circ = circ.concat(s.players[i].hand);
-    for (i = 0; i < circ.length; i++) if (isJoker(circ[i]) || rank(circ[i]) === 10) return false;
-    for (i = 0; i < s.players.length; i++) {
-      var p = s.players[i];
-      if (zoneOf(p) === null) continue;
+    var circ = s.players.reduce(function (all, p) { return all.concat(p.hand); }, s.pile);
+    if (circ.some(function (c) { return isJoker(c) || rank(c) === 10; })) return false;
+    var stuck = s.players.filter(zoneOf).every(function (p) {
       var up = p.up.filter(Boolean);
-      if (up.length < 2) return false;
-      for (k = 0; k < up.length; k++) for (j = 0; j < circ.length; j++) if (canPlayOn(up[k], circ[j])) return false;
-    }
-    return !(s.pile.length === 0 && s.players[s.turn].hand.length === 0);
+      return up.length >= 2 && !up.some(function (u) { return circ.some(function (c) { return canPlayOn(u, c); }); });
+    });
+    return stuck && (s.pile.length > 0 || s.players[s.turn].hand.length > 0);
   }
   /* Alle erlaubten Aktionen des Spielers am Zug (gleichwertige Karten eines Werts nur einmal je Anzahl). */
   function legalActions(s) {
@@ -324,16 +285,12 @@
     return x.turn + '|' + x.dir + '|' + (x.freePlay ? 1 : 0) + (x.again ? 'a' : '') + '|' + (x.pile.length ? rank(x.pile[x.pile.length - 1]) : 0) + '|' +
       ranks(x.pile) + '|' + x.players.map(function (p) { return ranks(p.hand); }).join('|');
   }
+  /* Kopie für die Suche: nur, was applyTurn liest oder ändert */
   function liteClone(x) {
-    return {
-      players: x.players.map(function (p) {
-        return { name: '', bot: false, hand: p.hand.slice(), up: p.up.slice(), down: p.down.slice(), ready: true, swapped: false };
-      }),
-      phase: 'play', turn: x.turn, dir: x.dir, startSeat: 0,
-      pile: x.pile.slice(), stock: x.stock.slice(), burned: x.burned.slice(0, 0).concat(x.burned.length ? [x.burned[0]] : []),
-      finished: x.finished.slice(), winner: x.winner, loser: null, gaveUp: null, deadlock: false, freePlay: !!x.freePlay, again: !!x.again,
-      rep: null, repSig: '', seq: 0, ev: null
-    };
+    return Object.assign({}, x, {
+      players: x.players.map(function (p) { return { hand: p.hand.slice(), up: p.up.slice(), down: p.down.slice() }; }),
+      pile: x.pile.slice(), stock: x.stock.slice(), burned: x.burned.slice(), finished: x.finished.slice()
+    });
   }
   function canProgress(s) {
     var LIMIT = 20000, root = liteClone(s), sig = progressSig(root), seen = {}, count = 0;
@@ -355,15 +312,29 @@
     return false;
   }
 
-  /* Karten liegen bereits nicht mehr in der Zone des Spielers. `active` = Spieler mit Karten vor dem Zug. */
-  function resolvePlay(s, seat, cards, from, active, extra) {
+  /* `seat` ist fertig: nächster freier Platz, der Erste ist der Sieger. */
+  function finish(s, seat, fx) {
+    s.finished.push(seat);
+    fx.push(s.winner === null ? 'win' : 'out');
+    if (s.winner === null) s.winner = seat;
+  }
+  function endGame(s) {
+    s.phase = 'over';
+    s.turn = -1;
+    s.freePlay = false;
+    s.again = false;
+  }
+
+  /* Karten liegen bereits nicht mehr in der Zone des Spielers. `active` = Spieler mit Karten vor dem Zug;
+   * `slot` = Platz der verdeckten Karte (nur bei from 'down'). */
+  function resolvePlay(s, seat, cards, from, active, slot) {
     var p = s.players[seat];
     var counter = isBlackJoker(topCard(s)) && isRedJoker(cards[0]);
-    for (var i = 0; i < cards.length; i++) s.pile.push(cards[i]);
+    s.pile = s.pile.concat(cards);
     s.freePlay = false;
     var r = rank(cards[0]), fx = [], again = false;
     if (r === 10) {
-      for (var b = 0; b < s.pile.length; b++) s.burned.push(s.pile[b]);
+      s.burned = s.burned.concat(s.pile);
       s.pile = [];
       fx.push('burn');
     } else if (r === 3) {
@@ -373,25 +344,22 @@
       fx.push(counter ? 'counter' : 'joker');
     }
     var ev = { t: 'play', seat: seat, cards: cards.slice(), from: from, fx: fx, drew: refill(s, p) };
-    if (extra) for (var k in extra) ev[k] = extra[k];
+    if (from === 'down') ev.slot = slot;
     if (zoneOf(p) === null) {
-      s.finished.push(seat);
+      finish(s, seat, fx);
       ev.place = s.finished.length;
-      if (s.winner === null) { s.winner = seat; fx.push('win'); } else fx.push('out');
       again = false;
     }
     if (again) fx.push('again');
     s.again = again;
     if (activeCount(s) <= 1) {
-      s.phase = 'over';
-      s.turn = -1;
-      s.loser = null;
-      for (var q = 0; q < s.players.length; q++) if (zoneOf(s.players[q]) !== null) s.loser = q;
+      s.loser = nextSeat(s, seat);   // der Einzige, der noch Karten hat
+      endGame(s);
       fx.push('over');
     } else {
       s.turn = again ? seat : nextSeat(s, seat);
     }
-    setEv(s, ev);
+    return commit(s, ev);
   }
 
   /* Stapel (+ Zusatzkarte) auf die Hand; der Spieler bleibt am Zug und spielt danach selbst aus.
@@ -412,9 +380,7 @@
     return { n: n, gone: gone };
   }
 
-  function validSeat(s, seat) {
-    return typeof seat === 'number' && seat % 1 === 0 && seat >= 0 && seat < s.players.length;
-  }
+  function validSeat(s, seat) { return isIndex(seat, s.players.length); }
   /* Aufgeben ist möglich, sobald nur noch zwei Spieler Karten haben – für jeden der beiden, jederzeit. */
   function canGiveUp(s, seat) {
     return s.phase === 'play' && validSeat(s, seat) &&
@@ -422,20 +388,13 @@
   }
   function applyGiveUp(s, seat) {
     if (!canGiveUp(s, seat)) return fail('cannot-giveup');
-    var other = -1;
-    for (var q = 0; q < s.players.length; q++) if (q !== seat && zoneOf(s.players[q]) !== null) other = q;
-    s.finished.push(other);
-    var fx = [];
-    if (s.winner === null) { s.winner = other; fx.push('win'); } else fx.push('out');
+    var other = nextSeat(s, seat), fx = [];
+    finish(s, other, fx);
     fx.push('over');
     s.loser = seat;
     s.gaveUp = seat;
-    s.phase = 'over';
-    s.turn = -1;
-    s.freePlay = false;
-    s.again = false;
-    setEv(s, { t: 'giveup', seat: seat, other: other, place: s.finished.length, fx: fx });
-    return { ok: true };
+    endGame(s);
+    return commit(s, { t: 'giveup', seat: seat, other: other, place: s.finished.length, fx: fx });
   }
 
   /* Aktionen:
@@ -449,7 +408,7 @@
    */
   function applyAction(s, seat, a) {
     if (!a || typeof a !== 'object') return fail('bad-action');
-    if (typeof seat !== 'number' || seat % 1 !== 0 || seat < 0 || seat >= s.players.length) return fail('bad-seat');
+    if (!validSeat(s, seat)) return fail('bad-seat');
     if (a.t === 'ready') return applyReady(s, seat, a);
     if (a.t === 'unready') return applyUnready(s, seat);
     if (s.phase !== 'play') return fail('wrong-phase');
@@ -460,43 +419,43 @@
     return res;
   }
 
+  function allReady(s) { return s.players.every(function (q) { return q.ready; }); }
+  function begin(s) {
+    s.phase = 'play';
+    s.turn = s.startSeat;
+  }
+  /* Handkarte gegen die offene Karte auf Platz `slot` tauschen; false, wenn es eine davon nicht gibt. */
+  function exchange(p, card, slot) {
+    var hi = p.hand.indexOf(card);
+    if (hi < 0 || !isIndex(slot, 3) || !p.up[slot]) return false;
+    p.hand[hi] = p.up[slot];
+    p.up[slot] = card;
+    return true;
+  }
   function applyReady(s, seat, a) {
-    var p = s.players[seat];
+    var p = s.players[seat], sw = a.swap, was = sw && p.up[sw.up];
     if (s.phase !== 'swap') return fail('wrong-phase');
     if (p.ready) return fail('already-ready');
-    var swapInfo = null;
-    if (a.swap) {
-      var hi = p.hand.indexOf(a.swap.hand), sl = a.swap.up;
-      if (hi < 0 || !(sl === 0 || sl === 1 || sl === 2) || !p.up[sl]) return fail('bad-swap');
-      var tmp = p.hand[hi]; p.hand[hi] = p.up[sl]; p.up[sl] = tmp;
-      p.swapped = true;
-      p.swap = { slot: sl, was: p.hand[hi] };   // was = die Karte, die vorher offen lag (jetzt auf der Hand)
-      swapInfo = { slot: sl };
+    if (sw) {
+      if (!exchange(p, sw.hand, sw.up)) return fail('bad-swap');
+      p.swap = { slot: sw.up, was: was };   // was = die Karte, die vorher offen lag (jetzt auf der Hand)
     }
     p.ready = true;
-    var all = allReady(s);
-    if (all && !s.holdStart) { s.phase = 'play'; s.turn = s.startSeat; }
-    var ev = { t: all && !s.holdStart ? 'start' : 'ready', seat: seat, swap: swapInfo };
-    if (all && s.holdStart) ev.all = true;
-    setEv(s, ev);
-    return { ok: true };
+    var all = allReady(s), go = all && !s.holdStart;
+    if (go) begin(s);
+    var ev = { t: go ? 'start' : 'ready', seat: seat, swap: sw ? { slot: sw.up } : null };
+    if (all && !go) ev.all = true;
+    return commit(s, ev);
   }
-  function allReady(s) { return s.players.every(function (q) { return q.ready; }); }
   /* „Bereit“ zurücknehmen, solange die Runde nicht läuft. Der eigene Tausch wird dabei rückgängig gemacht. */
   function applyUnready(s, seat) {
-    var p = s.players[seat];
+    var p = s.players[seat], sw = p.swap;
     if (s.phase !== 'swap') return fail('wrong-phase');
     if (!p.ready) return fail('not-ready');
-    var swapInfo = null;
-    if (p.swap) {
-      var sl = p.swap.slot, hi = p.hand.indexOf(p.swap.was);
-      if (hi >= 0 && p.up[sl]) { var tmp = p.hand[hi]; p.hand[hi] = p.up[sl]; p.up[sl] = tmp; swapInfo = { slot: sl }; }
-    }
+    var undone = sw && exchange(p, sw.was, sw.slot);
     p.swap = null;
-    p.swapped = false;
     p.ready = false;
-    setEv(s, { t: 'unready', seat: seat, swap: swapInfo });
-    return { ok: true };
+    return commit(s, { t: 'unready', seat: seat, swap: undone ? { slot: sw.slot } : null });
   }
   /* Runde beginnen (nur mit holdStart nötig). force: auch wenn nicht alle bereit sind – wer noch
    * nicht bereit war, spielt mit den Karten, die er hat. */
@@ -504,10 +463,8 @@
     if (s.phase !== 'swap') return fail('wrong-phase');
     if (!force && !allReady(s)) return fail('not-ready');
     s.players.forEach(function (q) { q.ready = true; });
-    s.phase = 'play';
-    s.turn = s.startSeat;
-    setEv(s, { t: 'start', seat: -1, swap: null, forced: !!force });
-    return { ok: true };
+    begin(s);
+    return commit(s, { t: 'start', seat: -1, swap: null, forced: !!force });
   }
 
   function applyTurn(s, seat, a) {
@@ -534,24 +491,19 @@
         var ix = src.indexOf(c);
         if (o.zone === 'hand') src.splice(ix, 1); else src[ix] = null;
       });
-      resolvePlay(s, seat, cards, o.zone, active);
-      return { ok: true };
+      return resolvePlay(s, seat, cards, o.zone, active);
     }
 
     if (a.t === 'flip') {
       if (o.zone !== 'down') return fail('not-blind');
       if (!o.canFlip) return fail('must-pickup');
       var slot = a.slot;
-      if (!(slot === 0 || slot === 1 || slot === 2) || !p.down[slot]) return fail('bad-slot');
+      if (!isIndex(slot, 3) || !p.down[slot]) return fail('bad-slot');
       var card = p.down[slot];
       p.down[slot] = null;
-      if (canPlayOn(card, topCard(s))) {
-        resolvePlay(s, seat, [card], 'down', active, { slot: slot });
-      } else {
-        var ft = takePile(s, seat, card);
-        setEv(s, { t: 'flipfail', seat: seat, card: card, slot: slot, n: ft.n + 1, gone: ft.gone, drew: refill(s, p) });
-      }
-      return { ok: true };
+      if (canPlayOn(card, topCard(s))) return resolvePlay(s, seat, [card], 'down', active, slot);
+      var ft = takePile(s, seat, card);
+      return commit(s, { t: 'flipfail', seat: seat, card: card, slot: slot, n: ft.n + 1, gone: ft.gone, drew: refill(s, p) });
     }
 
     if (a.t === 'pickup') {
@@ -566,8 +518,7 @@
       if (lastUp) p.known.push(lastUp);   // lag offen: alle wissen, dass sie jetzt auf der Hand ist
       var pev = { t: 'pickup', seat: seat, n: tk.n, joker: isJoker(top), vol: !o.forced, gone: tk.gone, drew: refill(s, p) };
       if (lastUp) { pev.upCard = lastUp; pev.slot = lastSlot; }
-      setEv(s, pev);
-      return { ok: true };
+      return commit(s, pev);
     }
 
     return fail('bad-action');
@@ -575,7 +526,7 @@
 
   /* Sicht eines Spielers: fremde Handkarten, alle verdeckten Karten und der Nachziehstapel bleiben geheim. */
   function viewFor(s, seat) {
-    var ev = JSON.parse(JSON.stringify(s.ev));
+    var ev = KC.clone(s.ev);
     // Eine verdeckte Karte, die nicht passt, sieht nur ihr Besitzer: sie geht mit dem Stapel auf seine Hand.
     if (ev && ev.t === 'flipfail' && ev.seat !== seat) ev.card = null;
     return {
@@ -619,49 +570,36 @@
     };
   }
 
-  /* Einfacher Bot: legt die schwächste passende Karte, spart Sonderkarten auf. */
-  function botValue(c) {
-    var r = rank(c);
-    if (r === 2) return 20;
-    if (r === 10) return 21;
-    if (r === 15) return 22;
-    if (r === 16) return 23;
-    return r;
+  /* Wie ungern jemand eine Karte hergibt: ihr Rang, außer für die Sonderkarten in `special` {Rang: Wert} */
+  function valueBy(special) {
+    return function (c) { var r = rank(c); return special[r] || r; };
   }
+  /* Zug in der Tauschphase: die wertvollste Handkarte gegen die schwächste offene, wenn das etwas bringt */
+  function swapAction(p, value) {
+    var best = minBy(p.hand, function (c) { return -value(c); }), worst = minBy(p.up.filter(Boolean), value);
+    if (best === null || worst === null || value(best) <= value(worst)) return { t: 'ready' };
+    return { t: 'ready', swap: { hand: best, up: p.up.indexOf(worst) } };
+  }
+
+  /* Einfacher Bot: legt die schwächste passende Karte, spart Sonderkarten auf. */
+  var botValue = valueBy({ 2: 20, 10: 21, 15: 22, 16: 23 });
   function botAction(s, seat) {
     var p = s.players[seat];
     if (!p) return null;
-    if (s.phase === 'swap') {
-      if (p.ready) return null;
-      var best = null, worst = -1;
-      p.hand.forEach(function (c) { if (best === null || botValue(c) > botValue(best)) best = c; });
-      p.up.forEach(function (c, i) { if (c && (worst < 0 || botValue(c) < botValue(p.up[worst]))) worst = i; });
-      if (best !== null && worst >= 0 && botValue(best) > botValue(p.up[worst])) {
-        return { t: 'ready', swap: { hand: best, up: worst } };
-      }
-      return { t: 'ready' };
-    }
+    if (s.phase === 'swap') return p.ready ? null : swapAction(p, botValue);
     var o = options(s, seat);
     if (!o) return null;
-    if (o.zone === 'down') {
-      if (o.canFlip) {
-        for (var i = 0; i < 3; i++) if (p.down[i]) return { t: 'flip', slot: i };
-      }
-      return { t: 'pickup' };
-    }
+    if (o.canFlip) return { t: 'flip', slot: p.down.findIndex(Boolean) };
     if (!o.playable.length) return { t: 'pickup' };
-    var pick = o.playable[0];
-    o.playable.forEach(function (c) { if (botValue(c) < botValue(pick)) pick = c; });
-    // Wiederholt sich die Stellung (oder zieht sich die Partie sehr lang), spielt der Bot zufällig
-    // etwas anderes – das bricht Schleifen, in die feste Strategien sonst geraten.
-    var looping = s.rep && s.rep[hashKey(positionKey(s))] >= 2;
-    if (looping) {
-      // Erst unter den Legezügen würfeln; aufnehmen kommt erst dazu, wenn die Stellung schon dreimal da war.
-      var acts = legalActions(s);
-      if (s.rep[hashKey(positionKey(s))] < 3) acts = acts.filter(function (x) { return x.t !== 'pickup'; });
-      if (acts.length) return acts[Math.floor(Math.random() * acts.length)];
+    // Wiederholt sich die Stellung, spielt der Bot zufällig etwas anderes – das bricht Schleifen, in die feste
+    // Strategien sonst geraten. Erst unter den Legezügen würfeln; aufnehmen kommt erst dazu, wenn die Stellung
+    // schon dreimal da war.
+    var rep = repeats(s);
+    if (rep >= 2) {
+      var acts = legalActions(s).filter(function (x) { return rep >= 3 || x.t !== 'pickup'; });
+      if (acts.length) return acts[pickIdx(Math.random, acts.length)];
     }
-    var cards = [pick];
+    var pick = minBy(o.playable, botValue), cards = [pick];
     if (botValue(pick) < 20 && o.zone === 'hand') {   // mehrere gleiche nur aus der Hand
       cards = p.hand.filter(function (c) { return rank(c) === rank(pick); });
     }
@@ -670,34 +608,23 @@
 
   /* Zug, den der Timer für einen Spieler macht, dessen Zeit abgelaufen ist: die niedrigste passende Karte
    * (einzeln), Sonderkarten 2, 7, 10 und Joker erst, wenn nichts anderes geht. Passt nichts: aufnehmen.
-   * Bei verdeckten Karten wird eine zufällige aufgedeckt. Dreht sich die Partie im Kreis, wird gewürfelt. */
-  function autoValue(c) {
-    var r = rank(c);
-    if (r === 2) return 20;
-    if (r === 7) return 21;
-    if (r === 10) return 22;
-    if (r >= 15) return 8 + r;   // schwarzer Joker 23, roter 24
-    return r;
-  }
+   * Bei verdeckten Karten wird eine zufällige aufgedeckt. */
+  var autoValue = valueBy({ 2: 20, 7: 21, 10: 22, 15: 23, 16: 24 });
   function autoAction(s, seat, rng) {
     var p = s.players[seat], o = options(s, seat);
     if (!p || !o) return null;
-    if (o.zone === 'down') {
-      if (!o.canFlip) return o.canPickup ? { t: 'pickup' } : null;
-      var slots = [];
-      for (var i = 0; i < 3; i++) if (p.down[i]) slots.push(i);
-      return { t: 'flip', slot: slots[Math.min(slots.length - 1, Math.floor((rng || Math.random)() * slots.length))] };
+    if (o.canFlip) {
+      var slots = [0, 1, 2].filter(function (i) { return p.down[i]; });
+      return { t: 'flip', slot: slots[pickIdx(rng, slots.length)] };
     }
     if (!o.playable.length) return o.canPickup ? { t: 'pickup' } : null;
     // Wiederholt sich die Stellung (z. B. alle sind weg und der Timer spielt allein), wird gewürfelt:
     // Eine feste Regel würde sich sonst endlos im Kreis drehen.
-    if (s.rep && s.rep[hashKey(positionKey(s))] >= 2) {
+    if (repeats(s) >= 2) {
       var acts = legalActions(s).filter(function (x) { return x.t !== 'play' || x.cards.length === 1; });
-      if (acts.length) return acts[Math.min(acts.length - 1, Math.floor((rng || Math.random)() * acts.length))];
+      if (acts.length) return acts[pickIdx(rng, acts.length)];
     }
-    var pick = o.playable[0];
-    o.playable.forEach(function (c) { if (autoValue(c) < autoValue(pick)) pick = c; });
-    return { t: 'play', cards: [pick] };
+    return { t: 'play', cards: [minBy(o.playable, autoValue)] };
   }
 
   /* Sitze, auf die der Host gerade wartet (Zeitlimit, Bots): in KARMA nur der Spieler am Zug. */
@@ -705,13 +632,13 @@
 
   return {
     id: 'karma',
-    SUITS: SUITS, JB: JB, JR: JR, HAND_SIZE: HAND_SIZE, DECKS: DECKS, MAX_PLAYERS: MAX_PLAYERS,
+    JB: JB, JR: JR, HAND_SIZE: HAND_SIZE,
     fullDeck: fullDeck, buildDeck: buildDeck, maxPlayers: maxPlayers, decksFor: decksFor,
     rank: rank, suit: suit, isJoker: isJoker, isRedJoker: isRedJoker, isBlackJoker: isBlackJoker,
     createGame: createGame, applyAction: applyAction, viewFor: viewFor,
     options: options, requirement: requirement, canPlayOn: canPlayOn,
     topCard: topCard, zoneOf: zoneOf, nextSeat: nextSeat, activeCount: activeCount,
-    legalActions: legalActions, botAction: botAction, canGiveUp: canGiveUp,
+    legalActions: legalActions, valueBy: valueBy, swapAction: swapAction, botAction: botAction, canGiveUp: canGiveUp,
     startPlay: startPlay, autoAction: autoAction, clockSeats: clockSeats
   };
 });
